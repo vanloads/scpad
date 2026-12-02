@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/scpad-proto", "crates/scpad-client", "crates/scpad-dsu"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.85"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

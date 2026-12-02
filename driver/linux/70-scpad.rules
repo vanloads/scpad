@@ -1,0 +1,15 @@
+# scpad: let the logged-in desktop user create virtual pads and let games read them.
+# Install: copy to /etc/udev/rules.d/ (or /usr/lib/udev/rules.d/ for packages), then
+#   sudo udevadm control --reload && sudo udevadm trigger
+#
+# /dev/uhid: the controlling app creates pads through it. Steam's own
+# steam-devices package grants the same access, so this widens nothing on a Steam machine.
+KERNEL=="uhid", TAG+="uaccess"
+
+# Our virtual pads' hidraw nodes, so SDL's SInput driver can read gyro/touchpads and send rumble.
+# Bus USB (0003) with one of the ids a pad may use:
+# - 2E8A:10C6, SInput's generic id (the default). This also gives the desktop user access to
+#   real SInput gamepads that use it.
+# - 1209:0001, pid.codes' test id (development only).
+KERNEL=="hidraw*", SUBSYSTEMS=="hid", KERNELS=="0003:2E8A:10C6.*", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEMS=="hid", KERNELS=="0003:1209:0001.*", TAG+="uaccess"

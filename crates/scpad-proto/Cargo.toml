@@ -1,0 +1,11 @@
+[package]
+name = "scpad-proto"
+description = "The scpad virtual Steam Controller: device model, SInput HID descriptor and report packing (pure data)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

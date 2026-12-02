@@ -1,0 +1,203 @@
+# CI: the Rust workspace on Linux and Windows, the Linux uhid pad, and the Windows driver
+# installed on a fresh runner.
+# Free GitHub-hosted runners only. Actions are pinned by major version.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+  # End-to-end Linux test on a stock Ubuntu kernel: create a pad via /dev/uhid, then talk to
+  # it through hidraw as SDL does. Needs root for /dev/uhid and the new hidraw node.
+  linux-uhid:
+    name: Linux uhid round trip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Load uhid
+        run: |
+          sudo modprobe uhid
+          ls -l /dev/uhid
+      - name: Build test
+        run: cargo test -p scpad-client --test uhid_roundtrip --no-run
+      - name: Run as root
+        run: |
+          bin=$(find target -type f -executable -name 'uhid_roundtrip-*' | head -1)  # deps/ or build/ (cargo >= 1.100)
+          sudo "$bin" --nocapture --test-threads=1 2>&1 | tee uhid.log
+          grep -q "pad removed" uhid.log || { echo "uhid round trip skipped or failed"; exit 1; }
+          grep -q "two pads removed" uhid.log || { echo "multi-pad test skipped or failed"; exit 1; }
+
+      - name: Real SDL3 check
+        run: |
+          sudo apt-get install -y -qq libudev-dev
+          sdl_check=$(python3 tools/sdl-check/build.py | tail -1)
+          cargo build -p scpad-client --example demo_pad
+          sudo python3 tools/sdl-check/run.py "$sdl_check" target/debug/examples/demo_pad
+          sudo python3 tools/sdl-check/run.py "$sdl_check" target/debug/examples/demo_pad --generic
+
+  # Build the two UMDF2 drivers with the WDK NuGet package (nothing installed system-wide), upload
+  # the UNSIGNED package, install it on the runner with install-beta.ps1 (a certificate made on the
+  # runner only), test the pads, then uninstall and check nothing is left.
+  windows-driver:
+    name: Windows driver
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WDK_VERSION: 10.0.26100.6584
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache WDK NuGet package
+        uses: actions/cache@v4
+        with:
+          path: target/wdk
+          key: wdk-x64-${{ env.WDK_VERSION }}
+
+      - name: Build driver package
+        shell: pwsh
+        run: ./driver/windows/build.ps1 -WdkVersion $env:WDK_VERSION
+
+      - name: Upload unsigned driver package
+        uses: actions/upload-artifact@v4
+        with:
+          name: scpad-driver-unsigned-x64
+          path: target/driver/package/**
+          if-no-files-found: error
+
+      - name: Install with the beta installer (per-runner certificate)
+        shell: powershell
+        run: |
+          ./target/driver/package/install-beta.ps1
+          Get-PnpDevice -FriendlyName '*scpad*' | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId
+
+      # The steps below run even when an earlier one failed, so one run shows everything.
+      # The pad's device stack: VHF took our hardware id, the HID collection lists
+      # HID\SCPAD_SINPUT_PAD, and Windows chose scpadpad for it. Each failure names its check.
+      - name: Pad device stack (hardware ids, scpadpad bound)
+        shell: pwsh
+        run: |
+          cargo build -q -p scpad-client --example lifecycle
+          ./driver/windows/check-pad.ps1
+
+      # HID I/O through scpadpad (strings, report layout, reads, writes, rumble), read latency,
+      # two pads at once, unplug.
+      - name: End-to-end test against the installed driver
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cargo test -p scpad-client --test windows_roundtrip -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath win.log
+          foreach ($want in 'pad removed', 'two pads removed', 'latency us: ') {
+            if (-not (Select-String -Path win.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
+          }
+          Select-String -Path win.log -Pattern 'latency us: ' -SimpleMatch | ForEach-Object { "$($_.Line)" | Out-File $env:GITHUB_STEP_SUMMARY -Append }
+
+      # Opt-in XInput mode through Windows' own xinput1_4.dll and xinput9_1_0.dll. The log lists the
+      # XUSB interfaces, the driver's raw XUSB replies and every user index's XInputGetState result.
+      - name: XInput mode through Windows' XInput DLLs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cargo test -p scpad-client --test windows_xinput -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath xinput.log
+          foreach ($want in 'xinput1_4.dll: xinput rumble ok', 'xinput9_1_0.dll: xinput rumble ok', 'xinput pad removed', 'sinput pad invisible to xinput') {
+            if (-not (Select-String -Path xinput.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
+          }
+
+      # Backward compatibility: the protocol-2 client from before XInput mode (2aebc59) must work
+      # unchanged with this driver.
+      - name: Old client (2aebc59) against this driver
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $old = '2aebc592885a6aeb36b0d2196d5b9b08119fb64b'
+          git fetch --no-tags --depth=1 origin $old
+          git worktree add --detach ../scpad-old $old
+          # The pad's strings are the driver's, not the protocol's: expect this driver's.
+          (Get-Content ../scpad-old/crates/scpad-proto/src/identity.rs) -replace '"scpad Virtual Steam Controller"', '"Virtual Steam Controller"' -replace 'MANUFACTURER: &str = "scpad"', 'MANUFACTURER: &str = ""' | Set-Content ../scpad-old/crates/scpad-proto/src/identity.rs
+          cargo test --manifest-path ../scpad-old/Cargo.toml -p scpad-client --test windows_roundtrip -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath old-client.log
+          foreach ($want in 'pad removed', 'two pads removed', 'latency us: ') {
+            if (-not (Select-String -Path old-client.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "old client: no '$want': skipped or failed"; exit 1 }
+          }
+
+      # A process that exits without dropping its pad: the pad must still go away. Then the same
+      # serial twice must give the same Windows ids (stable player slots and settings).
+      - name: Crash cleanup and stable identity
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./target/debug/examples/lifecycle.exe exit
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep -Seconds 3
+          $left = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { ($_.HardwareID -join ';') -like '*SCPAD_SINPUT_PAD*' }
+          if ($left) { $left | Format-List; Write-Error 'the pad stayed after its process exited'; exit 1 }
+          ./target/debug/examples/lifecycle.exe identity
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Real SDL3 check
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $sdl = (python tools/sdl-check/build.py | Select-Object -Last 1)
+          cargo build -p scpad-client --example demo_pad
+          python tools/sdl-check/run.py $sdl target/debug/examples/demo_pad.exe
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/sdl-check/run.py $sdl target/debug/examples/demo_pad.exe --generic
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Uninstall and check nothing is left
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          ./target/driver/package/uninstall.ps1
+          $left = @()
+          $left += Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*scpad*' -or ($_.HardwareID -join ';') -like '*SCPAD_SINPUT_PAD*' }
+          $left += Get-WindowsDriver -Online | Where-Object { (Split-Path $_.OriginalFileName -Leaf) -in 'scpad.inf', 'scpadpad.inf' }
+          $left += Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -like '*scpad*'
+          if ($left.Count) { $left | Format-List; Write-Error 'uninstall left things behind'; exit 1 }
+          Write-Host 'uninstall clean'
+
+      - name: Driver diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like '*scpad*' -or $_.InstanceId -like '*scpad*' } | Format-List *
+          Get-PnpDevice -Class HIDClass | Where-Object { $_.InstanceId -like '*VHF*' -or ($_.HardwareID -join ';') -like '*SCPAD*' } | Format-List Status, Present, FriendlyName, InstanceId, HardwareID, Service
+          Get-WinEvent -LogName 'Microsoft-Windows-DriverFrameworks-UserMode/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 200

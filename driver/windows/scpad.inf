@@ -1,0 +1,108 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; scpad: virtual Steam Controller host (UMDF2 + VHF). See docs/DESIGN.md.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = scpad.cat
+DriverVer   = 01/01/2026,0.0.1.0 ; replaced by stampinf at build time
+PnpLockdown = 1
+
+[Manufacturer]
+%ProviderName% = Scpad, NT$ARCH$.10.0...19041, NT$ARCH$.10.0...22000
+
+[Scpad.NT$ARCH$.10.0...19041]
+%DeviceName% = Scpad_Win10, Root\scpad
+
+[Scpad.NT$ARCH$.10.0...22000]
+%DeviceName% = Scpad_Win11, Root\scpad
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+scpad.dll = 1
+
+[DestinationDirs]
+Scpad_CopyFiles = 13
+
+[Scpad_CopyFiles]
+scpad.dll
+
+; ---------- Windows 11: WUDFRD upper filter comes from wudfrd.inf ----------
+
+[Scpad_Win11.NT]
+CopyFiles = Scpad_CopyFiles
+Include   = wudfrd.inf, hidvhf.inf
+Needs     = WUDFRD_UpperFilter.NT, vhfservice.NT
+
+[Scpad_Win11.NT.HW]
+Include = wudfrd.inf, hidvhf.inf
+Needs   = WUDFRD_UpperFilter.NT.HW, vhfservice.NT.HW
+AddReg  = Scpad_Security
+
+[Scpad_Win11.NT.Services]
+Include = wudfrd.inf, hidvhf.inf
+Needs   = WUDFRD_UpperFilter.NT.Services, vhfservice.NT.Services
+
+[Scpad_Win11.NT.Filters]
+Include = wudfrd.inf
+Needs   = WUDFRD_UpperFilter.NT.Filters
+
+[Scpad_Win11.NT.Wdf]
+UmdfService      = scpad, Scpad_UmdfInstall
+UmdfServiceOrder = scpad
+
+; ---------- Windows 10 (2004+): WUDFRD added by hand ----------
+
+[Scpad_Win10.NT]
+CopyFiles = Scpad_CopyFiles
+Include   = hidvhf.inf
+Needs     = vhfservice.NT
+
+[Scpad_Win10.NT.HW]
+Include = hidvhf.inf
+Needs   = vhfservice.NT.HW
+AddReg  = Scpad_Security
+
+[Scpad_Win10.NT.Services]
+Include    = hidvhf.inf
+Needs      = vhfservice.NT.Services
+AddService = WUDFRd, 0x000001f8, Scpad_WudfRd
+
+[Scpad_Win10.NT.Filters]
+AddFilter = WUDFRd,, Scpad_UpperFilter
+
+[Scpad_Win10.NT.Wdf]
+UmdfService      = scpad, Scpad_UmdfInstall
+UmdfServiceOrder = scpad
+
+[Scpad_UpperFilter]
+FilterPosition = Upper
+
+[Scpad_WudfRd]
+DisplayName   = %WudfRdDisplayName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+; ---------- shared ----------
+
+[Scpad_UmdfInstall]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary      = %13%\scpad.dll
+
+; Who may open \\.\ScpadControl: SYSTEM and Administrators (all), interactive users (read and
+; write, so the app runs unelevated), and the UMDF host itself. Safe because the driver accepts
+; no descriptor from user mode: a caller can only create our fixed gamepad.
+[Scpad_Security]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)(A;;GA;;;UD)"
+
+[Strings]
+ProviderName      = "scpad project"
+DeviceName        = "scpad Virtual Controller Host"
+DiskName          = "scpad Installation Disk"
+WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"

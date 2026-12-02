@@ -1,0 +1,101 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; scpadpad: names scpad's virtual pads. A UMDF2 driver on the pad's HID collection that answers
+; the HID string requests and passes everything else to the HID class driver. See docs/DESIGN.md.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+CatalogFile = scpadpad.cat
+DriverVer   = 01/01/2026,0.0.1.0 ; replaced by stampinf at build time
+PnpLockdown = 1
+
+; Only scpad's pads have this hardware id (scpad.c derives it), and no inbox INF matches a
+; better one, so Windows picks this INF over the generic inbox input.inf.
+[Manufacturer]
+%ProviderName% = Scpad, NT$ARCH$.10.0...19041, NT$ARCH$.10.0...22000
+
+[Scpad.NT$ARCH$.10.0...19041]
+%PadName% = Pad_Win10, HID\SCPAD_SINPUT_PAD
+
+[Scpad.NT$ARCH$.10.0...22000]
+%PadName% = Pad_Win11, HID\SCPAD_SINPUT_PAD
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+scpadpad.dll = 1
+
+[DestinationDirs]
+Pad_CopyFiles = 13
+
+[Pad_CopyFiles]
+scpadpad.dll
+
+; The Umdf* policies in both .Wdf sections:
+; - AllowKernelModeClients: Windows itself opens game controllers from kernel mode (raw input).
+; - UmdfMethodNeitherAction = Copy: the request every HID program uses to read the report
+;   layout (IOCTL_HID_GET_COLLECTION_DESCRIPTOR) uses the "neither" buffer method, which UMDF
+;   rejects unless told to copy.
+; - AllowNullAndUnknownFileObjects and CannotUseFsContexts: handles are created by the HID class
+;   driver below, which keeps its own state on the file object.
+
+; ---------- Windows 11: the WUDFRd function service comes from wudfrd.inf ----------
+
+[Pad_Win11.NT]
+CopyFiles = Pad_CopyFiles
+Include   = wudfrd.inf
+Needs     = WUDFRD.NT
+
+[Pad_Win11.NT.HW]
+Include = wudfrd.inf
+Needs   = WUDFRD.NT.HW
+
+[Pad_Win11.NT.Services]
+Include = wudfrd.inf
+Needs   = WUDFRD.NT.Services
+
+[Pad_Win11.NT.Wdf]
+UmdfService                 = scpadpad, Pad_UmdfInstall
+UmdfServiceOrder            = scpadpad
+UmdfKernelModeClientPolicy  = AllowKernelModeClients
+UmdfMethodNeitherAction     = Copy
+UmdfFileObjectPolicy        = AllowNullAndUnknownFileObjects
+UmdfFsContextUsePolicy      = CannotUseFsContexts
+
+; ---------- Windows 10 (2004+): WUDFRd added by hand ----------
+
+[Pad_Win10.NT]
+CopyFiles = Pad_CopyFiles
+
+[Pad_Win10.NT.Services]
+AddService = WUDFRd, 0x000001fa, Pad_WudfRd
+
+[Pad_Win10.NT.Wdf]
+UmdfService                 = scpadpad, Pad_UmdfInstall
+UmdfServiceOrder            = scpadpad
+UmdfKernelModeClientPolicy  = AllowKernelModeClients
+UmdfMethodNeitherAction     = Copy
+UmdfFileObjectPolicy        = AllowNullAndUnknownFileObjects
+UmdfFsContextUsePolicy      = CannotUseFsContexts
+
+[Pad_WudfRd]
+DisplayName   = %WudfRdDisplayName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+; ---------- shared ----------
+
+[Pad_UmdfInstall]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary      = %13%\scpadpad.dll
+
+[Strings]
+ProviderName      = "scpad project"
+PadName           = "Virtual Steam Controller"
+DiskName          = "scpad Installation Disk"
+WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"

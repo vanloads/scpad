@@ -1,0 +1,14 @@
+[package]
+name = "scpad-dsu"
+description = "A DSU (cemuhook UDP) server that gives emulators an scpad pad's motion and trackpads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+scpad-proto = { path = "../scpad-proto" }
+
+[lints]
+workspace = true
