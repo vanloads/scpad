@@ -3,9 +3,10 @@
 # folder build.ps1 makes (or pass -Package):
 #   powershell -ExecutionPolicy Bypass -File install-beta.ps1
 #
-# 1. Copies the package to %ProgramData%\scpad\driver.
-# 2. Signs scpad.cat and scpadpad.cat with a certificate made on this PC, trusts it on this PC only
-#    (Root + TrustedPublisher), then DELETES its private key, so it can never sign anything else.
+# 1. Copies the package (and uninstall.ps1) to %ProgramData%\scpad, which only administrators can change.
+# 2. Makes a code-signing certificate on this PC, signs scpad.cat and scpadpad.cat with it, DELETES its
+#    private key and checks that the key is gone. Only then is the certificate trusted (Root +
+#    TrustedPublisher, this PC only). If the key can't be deleted, it stops and trusts nothing.
 # 3. Creates the Root\scpad device and installs the scpad driver on it.
 # 4. Adds the scpadpad driver, which Windows puts on each pad when it appears.
 # 5. Plugs in a test pad for a moment, so Windows binds scpadpad before any app sees a pad.
@@ -21,28 +22,50 @@ foreach ($f in $files) {
     if (-not (Test-Path $f)) { throw "Missing $f. Run the copy of this script in the package folder build.ps1 makes." }
 }
 
-# 1. Stage the package.
-$dest = Join-Path $env:ProgramData 'scpad\driver'
-New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $files $dest -Force
+# 1. Stage the package where only administrators can change it: the signature below vouches for these
+#    copies. The folder is made new each time, so nothing left there by another program is used.
+$root = Join-Path $env:ProgramData 'scpad'
+$dest = Join-Path $root 'driver'
+if ([IO.Path]::GetFullPath($Package).StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Run this from the package folder, not from $root." }
+$old = Get-Item $root -Force -ErrorAction SilentlyContinue
+if ($old) {
+    if ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root is a link to another folder. Remove it first." }
+    Remove-Item $root -Recurse -Force
+}
+New-Item -ItemType Directory $root | Out-Null
+icacls $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+if ($LASTEXITCODE) { throw "Could not protect $root (icacls exit code $LASTEXITCODE)." }
+New-Item -ItemType Directory $dest | Out-Null
+Copy-Item $files $dest
+$uninstall = Join-Path $Package 'uninstall.ps1'
+if (Test-Path $uninstall) { Copy-Item $uninstall $root }
 
-# 2. Per-PC certificate: sign, trust, then delete the private key.
-$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=scpad beta driver (this PC only)' `
+# 2. Per-PC certificate: sign, delete the private key, check it is gone, and only then trust it.
+$subject = 'CN=scpad beta driver (this PC only)'
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject `
     -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(5)
+$thumb = $cert.Thumbprint
+$public = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.Export('Cert'))
+$rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+$keyName = $rsa.Key.KeyName; $keyProvider = $rsa.Key.Provider
+$rsa.Dispose()
 try {
     foreach ($cat in 'scpad.cat', 'scpadpad.cat') {
         $sig = Set-AuthenticodeSignature -FilePath (Join-Path $dest $cat) -Certificate $cert -HashAlgorithm SHA256
         if ($sig.Status -notin 'Valid', 'UnknownError') { throw "Signing $cat failed: $($sig.StatusMessage)" }
     }
-    $public = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.Export('Cert'))
-    foreach ($storeName in 'Root', 'TrustedPublisher') {
-        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store $storeName, 'LocalMachine'
-        $store.Open('ReadWrite'); $store.Add($public); $store.Close()
-    }
 } finally {
-    Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+    Remove-Item "Cert:\LocalMachine\My\$thumb" -DeleteKey -ErrorAction SilentlyContinue
 }
-Write-Host "Signed scpad.cat and scpadpad.cat with a certificate trusted on this PC only (thumbprint $($cert.Thumbprint)); its private key is deleted."
+if (-not $keyName -or (Test-Path "Cert:\LocalMachine\My\$thumb") -or
+    [System.Security.Cryptography.CngKey]::Exists($keyName, $keyProvider, [System.Security.Cryptography.CngKeyOpenOptions]::MachineKey)) {
+    throw "The certificate's private key could not be deleted, so the certificate was NOT trusted and the driver was NOT installed. Look for '$subject' in certlm.msc > Personal and delete it."
+}
+foreach ($storeName in 'Root', 'TrustedPublisher') {
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store $storeName, 'LocalMachine'
+    $store.Open('ReadWrite'); $store.Add($public); $store.Close()
+}
+Write-Host "Signed scpad.cat and scpadpad.cat with a certificate trusted on this PC only (thumbprint $thumb). Its private key is deleted (checked)."
 
 # 3. Create the root device and install the driver on it (what devcon install does; Windows has
 #    no inbox command for it).
@@ -106,6 +129,14 @@ pnputil /add-driver (Join-Path $dest 'scpadpad.inf') /install | Out-Host
 if ($LASTEXITCODE -notin 0, 259, 3010) { throw "pnputil could not add scpadpad.inf (exit code $LASTEXITCODE)" }
 if ($LASTEXITCODE -eq 3010) { $reboot = $true }
 
+# The driver just installed uses the new certificate: stop trusting the ones earlier installs left.
+foreach ($storeName in 'Root', 'TrustedPublisher') {
+    Get-ChildItem "Cert:\LocalMachine\$storeName" | Where-Object { $_.Subject -eq $subject -and $_.Thumbprint -ne $thumb } | ForEach-Object {
+        Remove-Item $_.PSPath
+        Write-Host "Removed an earlier scpad certificate ($($_.Thumbprint)) from $storeName."
+    }
+}
+
 # The name joy.cpl shows, for both USB ids a pad may use.
 foreach ($id in 'VID_2E8A&PID_10C6', 'VID_1209&PID_0001') {
     $oem = "HKLM:\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\$id"
@@ -140,4 +171,6 @@ if (-not $reboot) {
 Start-Sleep -Seconds 2
 Get-PnpDevice -Class System | Where-Object FriendlyName -like '*scpad*' | Format-Table -AutoSize Status, FriendlyName, InstanceId
 if ($reboot) { Write-Warning 'Windows asks for a restart to finish installing.' }
-Write-Host 'scpad beta driver installed. Remove it with uninstall.ps1.'
+Write-Host "scpad beta driver installed. To remove it, run $root\uninstall.ps1 as administrator."
+if ($reboot) { exit 3010 }
+exit 0

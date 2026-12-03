@@ -108,6 +108,25 @@ jobs:
           ./target/driver/package/install-beta.ps1
           Get-PnpDevice -FriendlyName '*scpad*' | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId
 
+      # Installing again (an update) must replace the certificate, not add one, and leave no key.
+      - name: Install again, then check the certificate and the folder
+        shell: powershell
+        run: |
+          ./target/driver/package/install-beta.ps1
+          $subject = 'CN=scpad beta driver (this PC only)'
+          foreach ($s in 'Root', 'TrustedPublisher') {
+            $c = @(Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object Subject -eq $subject)
+            if ($c.Count -ne 1) { Write-Error "$($c.Count) scpad certificates in $s, expected 1"; exit 1 }
+            if ($c[0].HasPrivateKey) { Write-Error "private key left in $s"; exit 1 }
+          }
+          if (Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -eq $subject) { Write-Error 'certificate left in My'; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\scpad\uninstall.ps1")) { Write-Error 'uninstall.ps1 was not kept'; exit 1 }
+          $write = [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
+          $bad = (Get-Acl "$env:ProgramData\scpad\driver").Access | Where-Object {
+            $_.IdentityReference -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators' -and ($_.FileSystemRights -band $write) }
+          if ($bad) { $bad | Format-List; Write-Error 'others can write to the staged driver'; exit 1 }
+          Write-Host 'one certificate per store, no private key, folder protected'
+
       # The steps below run even when an earlier one failed, so one run shows everything.
       # The pad's device stack: VHF took our hardware id, the HID collection lists
       # HID\SCPAD_SINPUT_PAD, and Windows chose scpadpad for it. Each failure names its check.
