@@ -11,7 +11,9 @@ An open-source virtual controller driver for the 2026 Steam Controller, for Wind
 
 - **An experiment.** It exists to find out whether the idea would work at all.
 - **Not a way to make money.** Nothing here is sold, there are no paid features, and it is not a business.
-- **Unfinished.** This is the first public revision of code that is still changing. Issues may be answered slowly or not at all.
+- **Unfinished.** This is the first public revision of code that is still changing.
+- **Started by one person.** Bug reports are welcome and bugs will be fixed as fast as possible, but there is no support
+  team and no promised time. It is open source, so fixes from others are welcome too.
 - **No warranty**, as the licence says. You run it at your own risk.
 
 ### Have an AI model check the code
@@ -41,7 +43,8 @@ rumble, battery, and several pads at once.
   Steam Controller pad unless they run through Steam Input. For those games an app can opt in, per pad,
   to an **XInput mode** (Windows, experimental): the same driver then presents that pad to XInput
   instead, with our own ids, and only sticks, triggers, the Xbox buttons and rumble.
-- **Linux:** `/dev/uhid`, no kernel module. **Windows 10 2004 or later:** a small user-mode (UMDF2)
+- **Linux:** `/dev/uhid`, no kernel module. **Windows 11, or 10 version 2004 and later, x64 only** (Windows 10 is untested,
+  and so is Smart App Control): a small user-mode (UMDF2)
   driver on Microsoft's Virtual HID Framework, no kernel code.
 - **No background service:** the app links `scpad-client` and owns its pads; they unplug when it exits.
 - **Status: beta.** Linux works end to end. The Windows driver works and is tested on every CI run, but
@@ -151,7 +154,8 @@ sudo cp driver/linux/70-scpad.rules /etc/udev/rules.d/
 sudo cp driver/linux/scpad-uhid.conf /etc/modules-load.d/
 sudo modprobe uhid && sudo udevadm control --reload && sudo udevadm trigger
 ```
-To undo, delete those two files.
+To undo, delete those two files. **Know what this allows:** any program you run can then create virtual input devices,
+keyboards included.
 
 **Windows:** build the driver package (needs Visual Studio 2022 or later with the C++ desktop
 workload), or take the `scpad-driver-unsigned-x64` artifact from a CI run. Then install it from an

@@ -71,7 +71,8 @@ impl Probe {
             #[cfg(target_os = "linux")]
             Probe::NoPermission => {
                 "/dev/uhid exists but your user may not open it. Install 70-scpad.rules into \
-                 /etc/udev/rules.d/, then log out and back in."
+                 /etc/udev/rules.d/ and scpad-uhid.conf into /etc/modules-load.d/ (both are in \
+                 github.com/vanloads/scpad, driver/linux), then restart."
             }
             #[cfg(not(target_os = "linux"))]
             Probe::NotInstalled => "The scpad driver is not installed on this PC yet.",

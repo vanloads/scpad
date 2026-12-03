@@ -83,3 +83,21 @@ fn port_info_and_pad_data() {
     let mut buf = [0u8; 256];
     assert!(client.recv(&mut buf).is_err());
 }
+
+/// A datagram longer than any request is skipped (Windows reports it as an error), and the number
+/// of clients is capped.
+#[test]
+fn oversized_datagrams_and_many_clients() {
+    let mut dsu = Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let to = dsu.local_addr().unwrap();
+    let clients: Vec<UdpSocket> = (0..40)
+        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
+        .collect();
+    clients[0].send_to(&[0u8; 2000], to).unwrap();
+    for c in &clients {
+        c.send_to(&request(MSG_PAD_DATA, &[0; 8]), to).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    dsu.poll().unwrap();
+    assert_eq!(dsu.client_count(), 16);
+}

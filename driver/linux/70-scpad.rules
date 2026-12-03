@@ -2,9 +2,11 @@
 # Install: copy to /etc/udev/rules.d/ (or /usr/lib/udev/rules.d/ for packages), then
 #   sudo udevadm control --reload && sudo udevadm trigger
 #
-# /dev/uhid: the controlling app creates pads through it. Steam's own
-# steam-devices package grants the same access, so this widens nothing on a Steam machine.
-KERNEL=="uhid", TAG+="uaccess"
+# /dev/uhid: the controlling app creates pads through it. Know what this allows: any program YOU run
+# can then create virtual input devices, keyboards included. That is the same kind of access that
+# remappers get from /dev/uinput rules.
+# static_node: applies the permission at boot even before the uhid module is loaded.
+KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"
 
 # Our virtual pads' hidraw nodes, so SDL's SInput driver can read gyro/touchpads and send rumble.
 # Bus USB (0003) with one of the ids a pad may use:

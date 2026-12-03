@@ -435,6 +435,30 @@ fn submit_to_read_latency() {
     });
 }
 
+/// A second live pad with the same serial is refused; once the first is gone it works again, also
+/// right after the drop.
+#[test]
+fn same_serial_twice_is_refused() {
+    if !usable() {
+        return;
+    }
+    let cfg = PadConfig {
+        serial: [0x02, 0x5c, 0x9a, 0xd0, 0x03, 0x01],
+        ..PadConfig::default()
+    };
+    let first = Pad::create(&cfg).expect("first pad");
+    let err = Pad::create(&cfg)
+        .err()
+        .expect("second pad with that serial");
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists, "{err}");
+    drop(first);
+    drop(Pad::create(&cfg).expect("the serial is free again"));
+    wait_for("device removal", 10, || {
+        our_hid_paths().is_empty().then_some(())
+    });
+    eprintln!("same serial refused");
+}
+
 /// Two pads at once (two puck slots): two HID devices, both gone after drop. Run with
 /// --test-threads=1 (CI does): it counts all scpad devices.
 #[test]

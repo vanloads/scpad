@@ -143,7 +143,7 @@ jobs:
         shell: pwsh
         run: |
           cargo test -p scpad-client --test windows_roundtrip -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath win.log
-          foreach ($want in 'pad removed', 'two pads removed', 'latency us: ') {
+          foreach ($want in 'pad removed', 'two pads removed', 'same serial refused', 'latency us: ') {
             if (-not (Select-String -Path win.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
           }
           Select-String -Path win.log -Pattern 'latency us: ' -SimpleMatch | ForEach-Object { "$($_.Line)" | Out-File $env:GITHUB_STEP_SUMMARY -Append }

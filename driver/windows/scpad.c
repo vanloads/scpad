@@ -44,6 +44,10 @@ typedef struct _DEVICE_CONTEXT {
     WDFWAITLOCK XusbLock;
     XUSB_SLOT Slots[SCPAD_XUSB_SLOTS];
     ULONG XusbPads;
+    /* Serials of the live VHF pads. SerialLock is a leaf lock: taken last, never held over a call. */
+    WDFWAITLOCK SerialLock;
+    BOOLEAN SerialUsed[SCPAD_MAX_PADS];
+    UCHAR Serials[SCPAD_MAX_PADS][6];
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 
@@ -54,6 +58,7 @@ typedef struct _FILE_CONTEXT {
     WDFWAITLOCK Lock;      /* guards everything below */
     VHFHANDLE Vhf;         /* set exactly while this handle's pad counts in PadCount */
     UCHAR XusbSlot;        /* XInput-mode pad: its slot + 1, else 0 (set with both locks held) */
+    UCHAR SerialSlot;      /* this VHF pad's entry in Serials + 1, else 0 */
     BOOLEAN Closing;
     ULONG RingHead;
     ULONG RingCount;
@@ -429,6 +434,44 @@ static NTSTATUS XusbSetState(PDEVICE_CONTEXT d, WDFREQUEST Request)
     return status;
 }
 
+/* A pad's instance id is made from its serial, and Plug and Play must never see two devices with
+ * the same one, so a serial that is in use is refused. Called with f->Lock held. */
+static NTSTATUS ClaimSerial(PFILE_CONTEXT f, const UCHAR *Serial)
+{
+    PDEVICE_CONTEXT d = f->Device;
+    NTSTATUS status = STATUS_INSUFFICIENT_RESOURCES;
+    ULONG i, free = SCPAD_MAX_PADS;
+
+    WdfWaitLockAcquire(d->SerialLock, NULL);
+    for (i = 0; i < SCPAD_MAX_PADS; i++) {
+        if (!d->SerialUsed[i]) {
+            free = i;
+        } else if (RtlCompareMemory(d->Serials[i], Serial, 6) == 6) {
+            status = STATUS_OBJECT_NAME_COLLISION;
+            break;
+        }
+    }
+    if (i == SCPAD_MAX_PADS && free != SCPAD_MAX_PADS) {
+        d->SerialUsed[free] = TRUE;
+        RtlCopyMemory(d->Serials[free], Serial, 6);
+        f->SerialSlot = (UCHAR)(free + 1);
+        status = STATUS_SUCCESS;
+    }
+    WdfWaitLockRelease(d->SerialLock);
+    return status;
+}
+
+/* After the pad's VHF device is gone (or was never made). */
+static VOID ReleaseSerial(PFILE_CONTEXT f)
+{
+    WdfWaitLockAcquire(f->Device->SerialLock, NULL);
+    if (f->SerialSlot != 0) {
+        f->Device->SerialUsed[f->SerialSlot - 1] = FALSE;
+        f->SerialSlot = 0;
+    }
+    WdfWaitLockRelease(f->Device->SerialLock);
+}
+
 static NTSTATUS CreatePad(PFILE_CONTEXT f, WDFREQUEST Request)
 {
     SCPAD_CREATE_PAD *req;
@@ -469,6 +512,12 @@ static NTSTATUS CreatePad(PFILE_CONTEXT f, WDFREQUEST Request)
         InterlockedDecrement(&f->Device->PadCount);
         WdfWaitLockRelease(f->Lock);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ClaimSerial(f, req->Serial);
+    if (!NT_SUCCESS(status)) {
+        InterlockedDecrement(&f->Device->PadCount);
+        WdfWaitLockRelease(f->Lock);
+        return status;
     }
 
     /* Stable identity per controller, so Windows keeps per-device settings: instance id
@@ -512,6 +561,7 @@ static NTSTATUS CreatePad(PFILE_CONTEXT f, WDFREQUEST Request)
     if (NT_SUCCESS(status)) {
         f->Vhf = vhf;
     } else {
+        ReleaseSerial(f);
         InterlockedDecrement(&f->Device->PadCount);
     }
     WdfWaitLockRelease(f->Lock);
@@ -693,6 +743,7 @@ VOID ScpadEvtFileClose(_In_ WDFFILEOBJECT FileObject)
 
     if (vhf != NULL) {
         VhfDelete(vhf, TRUE); /* waits for in-flight VHF callbacks */
+        ReleaseSerial(f);
         InterlockedDecrement(&f->Device->PadCount);
     }
     RemoveXusbPad(f);
@@ -734,6 +785,9 @@ NTSTATUS ScpadEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Device
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = device;
     status = WdfWaitLockCreate(&attributes, &DeviceGetContext(device)->XusbLock);
+    if (NT_SUCCESS(status)) {
+        status = WdfWaitLockCreate(&attributes, &DeviceGetContext(device)->SerialLock);
+    }
     if (NT_SUCCESS(status)) {
         status = WdfDeviceCreateDeviceInterface(device, &XusbInterfaceGuid, NULL);
     }

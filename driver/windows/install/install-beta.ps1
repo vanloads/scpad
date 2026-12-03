@@ -17,6 +17,8 @@ $HardwareId = 'Root\scpad'
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { throw 'Run this from an Administrator PowerShell.' }
+if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw "The scpad driver is for 64-bit x64 Windows only (this is $env:PROCESSOR_ARCHITECTURE). Nothing was changed." }
+if ([Environment]::OSVersion.Version.Build -lt 19041) { throw 'The scpad driver needs Windows 10 version 2004 or later. Nothing was changed.' }
 $files = 'scpad.dll', 'scpad.inf', 'scpad.cat', 'scpadpad.dll', 'scpadpad.inf', 'scpadpad.cat' | ForEach-Object { Join-Path $Package $_ }
 foreach ($f in $files) {
     if (-not (Test-Path $f)) { throw "Missing $f. Run the copy of this script in the package folder build.ps1 makes." }

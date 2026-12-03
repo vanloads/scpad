@@ -38,6 +38,10 @@ struct Client {
     seen: Instant,
 }
 
+/// Requests handled per [`Server::poll`], and clients served at once.
+const MAX_PER_POLL: usize = 64;
+const MAX_CLIENTS: usize = 16;
+
 #[derive(Default)]
 struct Slot {
     connected: bool,
@@ -109,12 +113,15 @@ impl Server {
     /// Answer pending requests without sending pad data. [`Server::update`] calls this itself.
     pub fn poll(&mut self) -> io::Result<()> {
         let mut buf = [0u8; 128];
-        loop {
+        // Bounded, so a program flooding the port can't hold up the caller's controller loop.
+        for _ in 0..MAX_PER_POLL {
             let (n, from) = match self.sock.recv_from(&mut buf) {
                 Ok(r) => r,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 // Windows reports an ICMP "port unreachable" from an earlier send this way.
                 Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
+                // Windows: a datagram longer than `buf` (WSAEMSGSIZE). Not a DSU request; skip it.
+                Err(e) if cfg!(windows) && e.raw_os_error() == Some(10040) => continue,
                 Err(e) => return Err(e),
             };
             match packet::parse_request(&buf[..n]) {
@@ -133,6 +140,7 @@ impl Server {
                     let wanted = slot.map(|s| s as usize).filter(|&s| s < SLOTS).or(by_mac);
                     let c = match self.clients.iter().position(|c| c.addr == from) {
                         Some(i) => &mut self.clients[i],
+                        None if self.clients.len() >= MAX_CLIENTS => continue,
                         None => {
                             self.clients.push(Client {
                                 addr: from,

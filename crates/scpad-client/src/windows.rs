@@ -18,6 +18,7 @@ const FILE_SHARE_WRITE: u32 = 2;
 const OPEN_EXISTING: u32 = 3;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const ERROR_ACCESS_DENIED: i32 = 5;
+const ERROR_ALREADY_EXISTS: i32 = 183;
 const ERROR_IO_PENDING: i32 = 997;
 
 #[repr(C)]
@@ -183,8 +184,22 @@ impl Device {
             serial: cfg.serial,
             usb_id: cfg.usb_id,
         };
-        ioctl(&h, control::IOCTL_CREATE_PAD, &req.to_bytes(), &mut [])?;
-        Ok(Device(h))
+        // The driver refuses a serial that is in use. A pad closed a moment ago may still be
+        // unplugging, so give it a second.
+        let start = std::time::Instant::now();
+        loop {
+            match ioctl(&h, control::IOCTL_CREATE_PAD, &req.to_bytes(), &mut []) {
+                Ok(_) => return Ok(Device(h)),
+                Err(e) if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS) => return Err(e),
+                Err(_) if start.elapsed() > std::time::Duration::from_secs(1) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "another program already has a virtual controller with this serial",
+                    ));
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
     }
 
     pub fn submit(&self, report: &[u8]) -> io::Result<()> {
