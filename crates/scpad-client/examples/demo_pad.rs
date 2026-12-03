@@ -3,7 +3,9 @@
 //!
 //! Script (seconds after start): 0-1 neutral; 1-3 "pose": A + L5 + View held, left stick
 //! right/up, left trigger half, right pad touched top-right with pressure, gyro/accel set,
-//! left grip touched (scpad capsense only); 3-4 neutral; then exit.
+//! left grip touched (scpad capsense only); 3-6 neutral; then exit. The neutral part is long because
+//! sdl_check reads its last state about 3.4 s after it opens the pad, and an unplugged pad reads
+//! differently: SDL then puts an axis that jumped to the middle first back there, not at rest.
 
 use scpad_client::{Button, Imu, Pad, PadConfig, PadState, Probe, Touch, probe};
 use std::time::{Duration, Instant};
@@ -50,7 +52,7 @@ fn main() {
 
     let start = Instant::now();
     let mut ts = 0u32;
-    while start.elapsed() < Duration::from_secs(4) {
+    while start.elapsed() < Duration::from_secs(6) {
         let t = start.elapsed().as_secs_f32();
         let mut s = if (1.0..3.0).contains(&t) {
             pose
