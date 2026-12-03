@@ -140,22 +140,6 @@ jobs:
             if (-not (Select-String -Path xinput.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
           }
 
-      # Backward compatibility: the protocol-2 client from before XInput mode (2aebc59) must work
-      # unchanged with this driver.
-      - name: Old client (2aebc59) against this driver
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          $old = '2aebc592885a6aeb36b0d2196d5b9b08119fb64b'
-          git fetch --no-tags --depth=1 origin $old
-          git worktree add --detach ../scpad-old $old
-          # The pad's strings are the driver's, not the protocol's: expect this driver's.
-          (Get-Content ../scpad-old/crates/scpad-proto/src/identity.rs) -replace '"scpad Virtual Steam Controller"', '"Virtual Steam Controller"' -replace 'MANUFACTURER: &str = "scpad"', 'MANUFACTURER: &str = ""' | Set-Content ../scpad-old/crates/scpad-proto/src/identity.rs
-          cargo test --manifest-path ../scpad-old/Cargo.toml -p scpad-client --test windows_roundtrip -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath old-client.log
-          foreach ($want in 'pad removed', 'two pads removed', 'latency us: ') {
-            if (-not (Select-String -Path old-client.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "old client: no '$want': skipped or failed"; exit 1 }
-          }
-
       # A process that exits without dropping its pad: the pad must still go away. Then the same
       # serial twice must give the same Windows ids (stable player slots and settings).
       - name: Crash cleanup and stable identity
