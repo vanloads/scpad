@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Remove the scpad driver completely: its devices, its package (and the scpadpad one of earlier betas), the
-# beta certificate, the controller name and the staged files. Close apps using scpad first: Windows
-# waits for open pads before it removes the device. Run from an Administrator PowerShell:
+# beta certificate, the controller name, the gamepad mapping and the staged files. Close apps using
+# scpad first: Windows waits for open pads before it removes the device. Run from an Administrator PowerShell:
 #   powershell -ExecutionPolicy Bypass -File uninstall.ps1
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -36,9 +36,17 @@ foreach ($storeName in 'Root', 'TrustedPublisher', 'My') {
 }
 
 # 4. The joy.cpl names set by install-beta.ps1.
-Write-Host '4/5 Removing the controller name...'
+Write-Host '4/5 Removing the controller name and gamepad mapping...'
 foreach ($id in 'VID_2E8A&PID_10C6', 'VID_1209&PID_0001') {
     Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\$id" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The Windows.Gaming.Input / GameInput mapping install-beta.ps1 wrote (only ours).
+$gameInputKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\GameInput\Devices\2E8A10C600010005'
+$mapping = Get-ItemProperty -Path $gameInputKey -Name Description -ErrorAction SilentlyContinue
+if ($mapping -and $mapping.Description -eq 'SInput gamepad (scpad mapping)') {
+    Remove-Item $gameInputKey -Recurse -Force
+    Write-Host 'Removed the Windows.Gaming.Input mapping.'
 }
 
 Write-Host '5/5 Removing staged files...'

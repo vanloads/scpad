@@ -10,8 +10,8 @@ A user-mode (UMDF2) driver, written in C: `scpad` hosts the pads on Microsoft's 
 | `scpad_descriptor.h` | **Generated** by `scpad-proto`: the HID descriptor, the IOCTL codes, the structs, the names and the ids. Regenerate with `SCPAD_BLESS=1 cargo test -p scpad-proto`; a test fails if it is out of date. |
 | `build.ps1` | Developers: builds the driver, its INF and its **unsigned** catalog into `target\driver\package`, with the scripts from `install\`. |
 | `check-pad.ps1` | Developers: a test that creates a pad and checks the device stack Windows built for it (see Tests). |
-| `install\install-beta.ps1` | Users: installs the package. It signs the catalog with a certificate made on this PC only, then deletes the certificate's private key. |
-| `install\uninstall.ps1` | Users: removes the devices, the driver, the certificate, the registry names and the staged files. |
+| `install\install-beta.ps1` | Users: installs the package. It signs the catalog with a certificate made on this PC only, then deletes the certificate's private key. It also writes the pad's joy.cpl name and its Windows.Gaming.Input / GameInput mapping (see below). |
+| `install\uninstall.ps1` | Users: removes the devices, the driver, the certificate, the registry names, the gamepad mapping and the staged files. |
 
 ## The pad's name
 VHF answers the HID string requests itself and has no setting for them, so programs that read the HID
@@ -23,6 +23,28 @@ was removed, and `install-beta.ps1` removes it from PCs that have it.
 second, so the inbox HID stack still runs the pad. VHF also makes that id the device id, which Plug and
 Play accepts only in the form `ENUMERATOR\NAME` (exactly one backslash). The HID class driver derives the
 pad's collection id from it: `HID\SCPAD_SINPUT_PAD`.
+
+## Windows.Gaming.Input and GameInput
+Without help, Windows.Gaming.Input (WGI) and GameInput list a HID gamepad only as a raw controller, so
+games and engines that ask for a `Gamepad` (Unity's default backend, Chromium, gilrs, GameInput titles)
+ignore an SInput-mode pad. Microsoft's fix is a registry mapping per VID/PID
+([Registry data for game controllers](https://learn.microsoft.com/en-us/windows/uwp/gaming/registry-data-for-game-controllers)).
+`install-beta.ps1` writes it to
+`HKLM\SYSTEM\CurrentControlSet\Control\GameInput\Devices\2E8A10C600010005` (VID, PID, usage page 1,
+usage 5), with `Gamepad` and `UINavigation` subkeys:
+- Buttons (`ButtonIndex`: the HID button number minus one, which is the SInput bit): A 0, B 1, X 2,
+  Y 3, D-pad up/down/left/right 4 to 7, L3 8, R3 9, LB 10, RB 11, Menu 16, View 17. Guide, Capture,
+  the paddles and the trackpad clicks stay unmapped; apps still get them through `RawGameController`.
+- Axes (`AxisIndex`; WGI numbers HID axes by usage, X, Y, Z, Rx, Ry, Rz, which we measured): left
+  stick 0/1, right stick X 2, left trigger 3, right trigger 4, right stick Y 5. Both Y axes have
+  `Invert` = 1, because SInput's Y is down-positive and WGI's up-positive. The triggers rest at the axis
+  minimum, so they read 0..1.
+
+The key covers every device on SInput's shared id 2E8A:10C6, not only scpad's pads. That is safe because
+our descriptor's buttons and axes are byte-identical to SInput's reference descriptor (HandHeldLegend's
+SINPUT-LIB-HID, also used by GP2040-CE), which other SInput devices use; a test in `scpad-proto` checks
+it. A device INF can't own an HKLM key (`infverif /w`: "not isolated to HKR"), so the script writes it
+and `uninstall.ps1` removes it. A mapping for that id that someone else wrote is left alone.
 
 ## Build
 Needs Visual Studio 2022 or later with the C++ desktop workload. The WDK is **not** installed: the first
@@ -69,6 +91,13 @@ cargo test -p scpad-client --test windows_xinput -- --nocapture --test-threads=1
 The XInput mode: an XInput-mode pad read through Windows' `xinput1_4.dll` and `xinput9_1_0.dll` (state,
 capabilities, rumble back to the app, "not connected" after drop), and an SInput pad that XInput must not
 see.
+
+```powershell
+cargo test -p scpad-client --test windows_gameinput -- --nocapture --test-threads=1
+```
+SInput mode through Windows.Gaming.Input with the mapping above: the pad is listed once in
+`Gamepad.Gamepads`; A, the sticks (Y up-positive, the right stick's X on its own axis) and the triggers
+(0..1) read as on an Xbox pad; and an XInput-mode pad is not listed a second time. It skips without the mapping.
 
 CI runs all of these on a fresh runner for every push, plus `lifecycle exit` (a process that dies without
 unplugging its pad: the pad must still go away), `lifecycle identity` (the same serial gets the same

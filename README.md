@@ -38,7 +38,9 @@ rumble, battery, and several pads at once.
 - **Games see it through SDL.** The pad speaks SDL's SInput protocol on SInput's generic USB id
   (2E8A:10C6), which stock SDL 3.4 and later recognise, so SDL games, emulators and launchers get the
   full pad, gyro and trackpads included. Everything else sees a standard HID gamepad; for SDL2 and
-  older SDL3 games, scpad provides an SDL mapping. Never Valve's ids.
+  older SDL3 games, scpad provides an SDL mapping. On Windows the installer also maps the pad for
+  Windows.Gaming.Input and GameInput, so games that use those APIs (for example Unity's default input
+  backend) see an Xbox-layout gamepad. Never Valve's ids.
 - **Not an Xbox controller by default.** Games that only read Xbox controllers (XInput) don't see the
   Steam Controller pad unless they run through Steam Input. For those games an app can opt in, per pad,
   to an **XInput mode** (Windows, experimental): the same driver then presents that pad to XInput
@@ -93,7 +95,8 @@ controller. Please open an issue with your own results, good or bad.
 | **Counter-Strike 2** | Steam Input off | **The virtual pad does not work as a controller.** It was set up with a keyboard and mouse layout made in the controller app instead |
 | **Aksun Demo** (Unity 6) | Steam pad and XInput mode, Steam Input off | **Does not work.** The game uses Windows.Gaming.Input, which does not see the XInput-mode pad |
 
-Automated checks also cover the pad through SDL3, the XInput DLLs and Linux `uhid`. They are not games.
+Automated checks also cover the pad through SDL3, Windows.Gaming.Input, the XInput DLLs and Linux `uhid`. They
+are not games.
 
 ### Should work, not tested
 
@@ -112,8 +115,9 @@ XInput mode is Windows only and carries only what an Xbox pad has: no gyro, trac
 
 ### Does not work, or is not expected to
 
-- **Games that find pads through Windows.Gaming.Input or GameInput.** That includes many recent Unity games and
-  Xbox app / Game Pass PC titles. A fix is being worked on and is not in this revision.
+- **XInput mode in games that find pads through Windows.Gaming.Input or GameInput** (many recent Unity games,
+  Xbox app / Game Pass PC titles). They don't see the XInput-mode pad. Use the Steam pad (the default) there: the
+  installer maps it for them as an Xbox-style gamepad.
 - **Many SDL2 games and older SDL3 games.** The Steam pad needs an SDL mapping there, and SDL2's default settings
   can miss the XInput-mode pad.
 - **DirectInput-only games in XInput mode.** They may see the Steam pad as a generic, unmapped joystick.

@@ -12,6 +12,14 @@
 - **One descriptor.** The HID report descriptor is ours, fixed, and defined once in `scpad-proto`. The
   Windows driver compiles in a generated copy (`driver/windows/scpad_descriptor.h`), and a test keeps the
   two identical.
+- **Same gamepad items as SInput's reference.** The descriptor's buttons and six axes are byte-identical to
+  the reference descriptor in HandHeldLegend's SINPUT-LIB-HID (GP2040-CE carries the same bytes): LX, LY,
+  RX, RY, LT, RT have usages X, Y, Z, Rz, Rx, Ry. Readers that number axes by usage (DirectInput,
+  Windows.Gaming.Input, evdev) therefore number ours like every reference SInput device: 0 LX, 1 LY,
+  2 RX, 3 LT, 4 RT, 5 RY. That is what makes a per-VID/PID mapping on the shared id safe (see Windows
+  below). Only the vendor-defined items differ; the mapping does not use them. Earlier builds used X, Y,
+  Rx, Ry, Z, Rz. No report byte changed, so GET_INFO keeps reporting the old descriptor's CRC as the
+  layout id, and old clients work with new drivers and the reverse.
 - **Capacitive touch.** SInput has no field for capacitive stick or grip touch, so it rides in a spare
   scpad byte that SDL ignores.
 - **Identity.** Never Valve's VID/PID. Each pad presents one of the ids in `identity::ALLOWED`, and the
@@ -51,6 +59,18 @@
 - **Signing:** releases are to be signed through the SignPath Foundation's free open-source signing.
   Until then, `install-beta.ps1` signs the package with a certificate made on, and trusted by, that PC
   only, and deletes the certificate's private key right after signing.
+- **Windows.Gaming.Input / GameInput mapping.** Those APIs list a HID pad only as a raw controller unless
+  the registry maps it to a `Gamepad`. `install-beta.ps1` writes Microsoft's documented mapping key for
+  2E8A:10C6 (`HKLM\SYSTEM\CurrentControlSet\Control\GameInput\Devices\2E8A10C600010005`, `Gamepad` and
+  `UINavigation`), and `uninstall.ps1` removes it. A device INF may only write under HKR, so the INF
+  can't carry it.
+  - Buttons are the SInput bits (A 0, B 1, X 2, Y 3, D-pad 4 to 7, L3 8, R3 9, LB 10, RB 11, Menu 16,
+    View 17). Guide, Capture, paddles and trackpad clicks stay raw-only.
+  - Axes follow WGI's by-usage numbering (measured): 0 LX, 1 LY, 2 RX, 3 LT, 4 RT, 5 RY, with both Y
+    axes inverted (SInput's Y is down-positive).
+  - The key applies to every 2E8A:10C6 device. It was checked against SInput's reference descriptor,
+    whose buttons and axes are byte-identical to ours, so it is right for reference SInput devices too.
+  - An XInput-mode pad has no HID device, so it can't be listed a second time through the mapping.
 
 ## Windows: opt-in XInput mode (experimental)
 - **Why:** many PC games read only XInput, so without Steam Input they don't see an SInput pad.
@@ -82,5 +102,6 @@ responsible for hiding the real controller from games:
 This is done without any kernel filter driver.
 
 ## Not in scope
-- **Xbox 360/One emulation** beyond the opt-in XInput mode above (no ViGEm, no Xbox USB ids, no
-  Windows.Gaming.Input or GameInput-specific support). scpad is a Steam Controller driver.
+- **Xbox 360/One emulation** beyond the opt-in XInput mode above (no ViGEm, no Xbox USB ids, no GIP).
+  The only Windows.Gaming.Input / GameInput-specific piece is the registry mapping above. scpad is a
+  Steam Controller driver.

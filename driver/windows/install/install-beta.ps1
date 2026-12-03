@@ -10,6 +10,8 @@
 # 3. Creates the Root\scpad device and installs the scpad driver on it.
 # 4. Removes scpadpad, the second driver that earlier betas had (it named the pads, and Windows kept
 #    reporting it as crashed).
+# 5. Maps the pad for Windows.Gaming.Input and GameInput (registry), so games that read controllers
+#    through them (Unity's default, for one) see an Xbox-style gamepad.
 # Undo everything with uninstall.ps1. Released builds will be signed through SignPath instead.
 param([string]$Package = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
@@ -135,6 +137,49 @@ foreach ($id in 'VID_2E8A&PID_10C6', 'VID_1209&PID_0001') {
     Set-ItemProperty -Path $oem -Name OEMName -Value 'Virtual Steam Controller'
     # A per-user copy wins over it; drop a stale one (an older build's name) so Windows rereads it.
     Remove-Item -Path "HKCU:\System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\$id" -Recurse -ErrorAction SilentlyContinue
+}
+
+# Windows.Gaming.Input and GameInput: map the SInput pad to an Xbox-style Gamepad (and UI
+# navigation), so WGI/GameInput games and engines (Unity's default backend, Chromium, gilrs) see a
+# gamepad and not only a raw controller. The key is per VID/PID, so it applies to every device on
+# SInput's shared id 2E8A:10C6; the indices are those of SInput's reference descriptor, which ours
+# matches in every button and axis (crates/scpad-proto/src/descriptor.rs): buttons are SInput bits,
+# axes 0 LX, 1 LY, 2 RX, 3 LT, 4 RT, 5 RY, Y down-positive. A device INF can't own this key
+# (infverif: "not isolated to HKR"), so it lives here and uninstall.ps1 removes it. A key someone
+# else wrote is left alone.
+$gameInputKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\GameInput\Devices\2E8A10C600010005'
+$gameInputDescription = 'SInput gamepad (scpad mapping)'
+$existing = Get-ItemProperty -Path $gameInputKey -Name Description -ErrorAction SilentlyContinue
+if ($existing -and $existing.Description -ne $gameInputDescription) {
+    Write-Warning "Another Windows.Gaming.Input mapping for 2E8A:10C6 exists ($($existing.Description)); left unchanged."
+} else {
+    Remove-Item $gameInputKey -Recurse -Force -ErrorAction SilentlyContinue
+    $buttons = [ordered]@{
+        'Gamepad\A' = 0; 'Gamepad\B' = 1; 'Gamepad\X' = 2; 'Gamepad\Y' = 3
+        'Gamepad\DPadUp' = 4; 'Gamepad\DPadDown' = 5; 'Gamepad\DPadLeft' = 6; 'Gamepad\DPadRight' = 7
+        'Gamepad\LeftThumbstickButton' = 8; 'Gamepad\RightThumbstickButton' = 9
+        'Gamepad\LeftShoulder' = 10; 'Gamepad\RightShoulder' = 11; 'Gamepad\Menu' = 16; 'Gamepad\View' = 17
+        'UINavigation\Accept' = 0; 'UINavigation\Cancel' = 1; 'UINavigation\Context1' = 2; 'UINavigation\Context2' = 3
+        'UINavigation\PrimaryUp' = 4; 'UINavigation\PrimaryDown' = 5; 'UINavigation\PrimaryLeft' = 6; 'UINavigation\PrimaryRight' = 7
+        'UINavigation\PageLeft' = 10; 'UINavigation\PageRight' = 11; 'UINavigation\Menu' = 16; 'UINavigation\View' = 17
+    }
+    # Axis index, and whether WGI must invert it (SInput's Y axes are down-positive, WGI's up-positive).
+    $axes = [ordered]@{
+        LeftThumbstickX = 0, 0; LeftThumbstickY = 1, 1; RightThumbstickX = 2, 0; RightThumbstickY = 5, 1
+        LeftTrigger = 3, 0; RightTrigger = 4, 0
+    }
+    New-Item -Path $gameInputKey -Force | Out-Null
+    Set-ItemProperty -Path $gameInputKey -Name Description -Value $gameInputDescription
+    foreach ($b in $buttons.Keys) {
+        $k = New-Item -Path "$gameInputKey\$b" -Force
+        New-ItemProperty -Path $k.PSPath -Name ButtonIndex -PropertyType DWord -Value $buttons[$b] | Out-Null
+    }
+    foreach ($a in $axes.Keys) {
+        $k = New-Item -Path "$gameInputKey\Gamepad\$a" -Force
+        New-ItemProperty -Path $k.PSPath -Name AxisIndex -PropertyType DWord -Value $axes[$a][0] | Out-Null
+        New-ItemProperty -Path $k.PSPath -Name Invert -PropertyType DWord -Value $axes[$a][1] | Out-Null
+    }
+    Write-Host 'Mapped the SInput pad (2E8A:10C6) for Windows.Gaming.Input and GameInput.'
 }
 
 Start-Sleep -Seconds 2

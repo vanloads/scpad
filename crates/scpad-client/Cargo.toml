@@ -13,5 +13,9 @@ scpad-proto = { path = "../scpad-proto" }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dev-dependencies]
+# Only the Windows.Gaming.Input test (tests/windows_gameinput.rs) uses it.
+windows = { version = "0.62", features = ["Gaming_Input", "Foundation", "Foundation_Collections", "Win32_System_WinRT"] }
+
 [lints]
 workspace = true

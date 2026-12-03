@@ -159,6 +159,18 @@ jobs:
             if (-not (Select-String -Path xinput.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
           }
 
+      # SInput mode through Windows.Gaming.Input, with the mapping install-beta.ps1 writes for
+      # 2E8A:10C6: the HID pad is one Gamepad with Xbox-layout readings (A, sticks, triggers 0..1),
+      # and an XInput-mode pad is not listed a second time.
+      - name: SInput mode through Windows.Gaming.Input (GameInput mapping)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cargo test -p scpad-client --test windows_gameinput -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath gameinput.log
+          foreach ($want in 'sinput pad listed once', 'gameinput reading ok: A + LY up', 'gameinput trigger 0..1 ok', 'gameinput sticks ok: RX alone, RY up', 'gameinput pad removed', 'xinput pad not doubled') {
+            if (-not (Select-String -Path gameinput.log -Pattern $want -SimpleMatch -Quiet)) { Write-Error "no '$want': skipped or failed"; exit 1 }
+          }
+
       # A process that exits without dropping its pad: the pad must still go away. Then the same
       # serial twice must give the same Windows ids (stable player slots and settings).
       - name: Crash cleanup and stable identity
@@ -211,5 +223,6 @@ jobs:
           $left += Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*scpad*' -or ($_.HardwareID -join ';') -like '*SCPAD_SINPUT_PAD*' }
           $left += Get-WindowsDriver -Online | Where-Object { (Split-Path $_.OriginalFileName -Leaf) -in 'scpad.inf', 'scpadpad.inf' }
           $left += Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -like '*scpad*'
+          $left += Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\GameInput\Devices\2E8A10C600010005' -ErrorAction SilentlyContinue
           if ($left.Count) { $left | Format-List; Write-Error 'uninstall left things behind'; exit 1 }
           Write-Host 'uninstall clean'

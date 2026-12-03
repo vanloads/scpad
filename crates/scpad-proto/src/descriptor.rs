@@ -1,4 +1,4 @@
-//! The one fixed HID report descriptor (written for scpad; not copied from any sample).
+//! The one fixed HID report descriptor.
 //!
 //! Report 0x01 (input, 63 bytes after the id) uses real usages where a generic HID reader can
 //! use them, so hid-generic on Linux and DirectInput on Windows see a plain gamepad (32
@@ -9,10 +9,20 @@
 //! |--------|---------------------------------------|--------------------------|
 //! | 1..3   | plug status, charge level             | vendor 0xFF00:0x01       |
 //! | 3..7   | 32 buttons                            | Button 1..=32            |
-//! | 7..19  | LX, LY, RX, RY, LT, RT (i16)          | GD X, Y, Rx, Ry, Z, Rz   |
+//! | 7..19  | LX, LY, RX, RY, LT, RT (i16)          | GD X, Y, Z, Rz, Rx, Ry   |
 //! | 19..64 | IMU timestamp, IMU, touch, scpad byte | vendor 0xFF00:0x02       |
 //!
 //! Report 0x02 (input, 63 bytes) and 0x03 (output, 47 bytes) are vendor-defined.
+//!
+//! The collection header and the Generic Desktop and Button items (the button block and
+//! the six axes) are byte-identical to SInput's reference descriptor (HandHeldLegend's
+//! SINPUT-LIB-HID, also copied by GP2040-CE), which other devices on the shared id 2E8A:10C6
+//! use. Readers that number axes by usage (DirectInput, Windows.Gaming.Input, evdev) therefore
+//! number ours like theirs: 0 LX, 1 LY, 2 RX, 3 LT, 4 RT, 5 RY. The Windows.Gaming.Input /
+//! GameInput mapping that `install-beta.ps1` writes for 2E8A:10C6 relies on that. Only the
+//! vendor items differ: the reference declares a logical maximum of -1 for some of them
+//! (`25 FF`, `26 FF FF`) and splits the IMU bytes into more items; ours keep a valid range and
+//! one byte array, as in earlier scpad releases.
 
 #[rustfmt::skip]
 pub const REPORT_DESCRIPTOR: &[u8] = &[
@@ -41,10 +51,10 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01,             //   Usage Page (Generic Desktop)
     0x09, 0x30,             //   Usage (X)   left stick X
     0x09, 0x31,             //   Usage (Y)   left stick Y
-    0x09, 0x33,             //   Usage (Rx)  right stick X
-    0x09, 0x34,             //   Usage (Ry)  right stick Y
-    0x09, 0x32,             //   Usage (Z)   left trigger
-    0x09, 0x35,             //   Usage (Rz)  right trigger
+    0x09, 0x32,             //   Usage (Z)   right stick X
+    0x09, 0x35,             //   Usage (Rz)  right stick Y
+    0x09, 0x33,             //   Usage (Rx)  left trigger
+    0x09, 0x34,             //   Usage (Ry)  right trigger
     0x16, 0x00, 0x80,       //   Logical Minimum (-32768)
     0x26, 0xFF, 0x7F,       //   Logical Maximum (32767)
     0x75, 0x10,             //   Report Size (16)
@@ -72,8 +82,18 @@ pub const REPORT_DESCRIPTOR: &[u8] = &[
     0xC0,                   // End Collection
 ];
 
-/// CRC-32 (IEEE) of [`REPORT_DESCRIPTOR`]; a client and a driver must agree on it.
-pub const DESCRIPTOR_CRC32: u32 = crc32(REPORT_DESCRIPTOR);
+/// The descriptor id that GET_INFO reports and a client checks: it names the report *byte
+/// layout* a client writes. It is the CRC-32 of the first protocol-2 descriptor, whose six axis
+/// usages were X, Y, Rx, Ry, Z, Rz ([`LEGACY_AXIS_USAGES`]). Moving to SInput's reference
+/// usages changed no report byte, so the id stays: clients built before the change keep
+/// working with this driver, and this client with older drivers.
+pub const DESCRIPTOR_CRC32: u32 = 0x0707_2E5A;
+
+/// The six axis usages (Generic Desktop) of the first protocol-2 descriptor, in report order.
+pub const LEGACY_AXIS_USAGES: [u8; 6] = [0x30, 0x31, 0x33, 0x34, 0x32, 0x35];
+
+/// The six axis usages now, in report order (LX, LY, RX, RY, LT, RT): SInput's reference.
+pub const AXIS_USAGES: [u8; 6] = [0x30, 0x31, 0x32, 0x35, 0x33, 0x34];
 
 /// CRC-32/ISO-HDLC, the zlib one.
 pub const fn crc32(data: &[u8]) -> u32 {
@@ -187,6 +207,59 @@ mod tests {
         assert_eq!(bits[1], ((INPUT_REPORT_SIZE as u32 - 1) * 8, 0));
         assert_eq!(bits[2], ((INPUT_REPORT_SIZE as u32 - 1) * 8, 0));
         assert_eq!(bits[3], (0, (COMMAND_REPORT_SIZE as u32 - 1) * 8));
+    }
+
+    /// Where the six `09 uu` axis usage items start in [`REPORT_DESCRIPTOR`].
+    const AXIS_USAGES_AT: usize = 42;
+
+    #[test]
+    fn axis_usages_are_where_we_say() {
+        let d = REPORT_DESCRIPTOR;
+        for (i, u) in AXIS_USAGES.iter().enumerate() {
+            assert_eq!(&d[AXIS_USAGES_AT + 2 * i..][..2], &[0x09, *u]);
+        }
+    }
+
+    /// The descriptor id is the CRC of this descriptor with the legacy axis usages: the report
+    /// bytes did not change, only the usages, so old and new clients and drivers agree.
+    #[test]
+    fn descriptor_id_is_the_legacy_layout() {
+        let mut legacy = REPORT_DESCRIPTOR.to_vec();
+        for (i, u) in LEGACY_AXIS_USAGES.iter().enumerate() {
+            legacy[AXIS_USAGES_AT + 2 * i + 1] = *u;
+        }
+        assert_eq!(crc32(&legacy), DESCRIPTOR_CRC32);
+    }
+
+    /// SInput's reference descriptor (SINPUT-LIB-HID `k_sinput_hid_report_descriptor`, identical
+    /// in GP2040-CE): its gamepad part (Generic Desktop + Button items) must equal ours, because
+    /// the Windows.Gaming.Input mapping for the shared id indexes those items.
+    #[test]
+    fn gamepad_items_match_the_sinput_reference() {
+        #[rustfmt::skip]
+        const REFERENCE: [u8; 139] = [
+            0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, 0x01, 0x06, 0x00, 0xFF, 0x09, 0x01, 0x15,
+            0x00, 0x25, 0xFF, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02, 0x05, 0x09, 0x19, 0x01, 0x29,
+            0x20, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x20, 0x81, 0x02, 0x05, 0x01, 0x09,
+            0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x09, 0x33, 0x09, 0x34, 0x16, 0x00, 0x80,
+            0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x06, 0x81, 0x02, 0x06, 0x00, 0xFF, 0x09, 0x20,
+            0x15, 0x00, 0x26, 0xFF, 0xFF, 0x75, 0x20, 0x95, 0x01, 0x81, 0x02, 0x09, 0x21, 0x16,
+            0x00, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x06, 0x81, 0x02, 0x09, 0x22, 0x15,
+            0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x1D, 0x81, 0x02, 0x85, 0x02, 0x09, 0x23,
+            0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x3F, 0x81, 0x02, 0x85, 0x03, 0x09,
+            0x24, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x2F, 0x91, 0x02, 0xC0,
+        ];
+        // Header up to the first vendor item, then the button and axis blocks.
+        assert_eq!(REPORT_DESCRIPTOR[..8], REFERENCE[..8]);
+        let ours = &REPORT_DESCRIPTOR[24..];
+        let theirs = &REFERENCE[23..];
+        let gamepad_len = 42; // 05 09 .. 81 02 (buttons), 05 01 .. 81 02 (axes)
+        assert_eq!(ours[..gamepad_len], theirs[..gamepad_len]);
+        assert_eq!(
+            ours[gamepad_len..][..3],
+            [0x06, 0x00, 0xFF],
+            "vendor items follow"
+        );
     }
 
     #[test]

@@ -6,10 +6,13 @@
 //! SDL's SInput driver (SDL 3.4+).
 //!
 //! The generic backends number buttons by HID usage, which is the SInput bit
-//! ([`crate::sinput::sbtn`]), and axes as X, Y, Z, Rx, Ry, Rz: left stick a0/a1, left trigger
-//! a2, right stick a3/a4, right trigger a5 (measured with SDL3's DirectInput backend). Linux's
-//! hid-input gives the same order for a gamepad collection. SDL 3.4+ opens the pad through its
-//! HIDAPI driver under a different GUID, so these lines never override that.
+//! ([`crate::sinput::sbtn`]), and axes by usage, X, Y, Z, Rx, Ry, Rz. The descriptor uses
+//! SInput's reference usages ([`crate::descriptor::AXIS_USAGES`]), so that is left stick a0/a1,
+//! right stick X a2, left trigger a3, right trigger a4, right stick Y a5. Linux's hid-input
+//! gives the same order (ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ). Windows drivers built
+//! before that change number the axes a0 LX, a1 LY, a2 LT, a3 RX, a4 RY, a5 RT: update the
+//! driver together with the app. SDL 3.4+ opens the pad through its HIDAPI driver under a
+//! different GUID, so these lines never override that.
 
 use crate::identity::{DEVICE_VERSION, UsbId};
 use crate::sinput::sbtn;
@@ -67,7 +70,7 @@ pub fn mapping(id: UsbId, platform: Platform) -> String {
     for (name, bit) in buttons {
         s.push_str(&format!("{name}:b{bit},"));
     }
-    s.push_str("leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5,");
+    s.push_str("leftx:a0,lefty:a1,rightx:a2,righty:a5,lefttrigger:a3,righttrigger:a4,");
     s.push_str(match platform {
         Platform::Windows => "platform:Windows,",
         Platform::Linux => "platform:Linux,",
@@ -106,7 +109,8 @@ mod tests {
         );
     }
 
-    /// Same bindings as the line tested by hand against SDL3 DirectInput on 2026-11-24.
+    /// The buttons are the line tested by hand against SDL3 DirectInput on 2026-11-24; the axes
+    /// follow SInput's reference usages (checked by `tools/sdl-check/run.py --generic` in CI).
     #[test]
     fn windows_line_is_the_tested_one() {
         assert_eq!(
@@ -114,8 +118,8 @@ mod tests {
             "03000000091200000100000000000000,Virtual Steam Controller,a:b0,b:b1,x:b2,y:b3,\
              dpup:b4,dpdown:b5,dpleft:b6,dpright:b7,leftstick:b8,rightstick:b9,leftshoulder:b10,\
              rightshoulder:b11,paddle1:b15,paddle2:b14,paddle3:b21,paddle4:b20,start:b16,back:b17,\
-             guide:b18,misc1:b19,leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,\
-             righttrigger:a5,platform:Windows,"
+             guide:b18,misc1:b19,leftx:a0,lefty:a1,rightx:a2,righty:a5,lefttrigger:a3,\
+             righttrigger:a4,platform:Windows,"
         );
     }
 
