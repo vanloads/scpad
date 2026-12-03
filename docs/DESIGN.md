@@ -18,7 +18,7 @@
   Windows driver refuses any other:
   - **2E8A:10C6, SInput's generic id (default).** SInput's authors offer it to devices that speak SInput,
     and SDL 3.4+ accepts it out of the box, so unpatched SDL games and emulators get the full pad. SDL
-    names it after the HID product string, "Virtual Steam Controller".
+    names it after the HID product string: "Virtual Steam Controller" on Linux, VHF's own on Windows.
   - **1209:0001, pid.codes' test id (development only).** Only SDL with `tools/sdl-check`'s patch knows
     it.
   - Later: scpad's own pid.codes PID once SDL lists it.
@@ -39,13 +39,13 @@
   nothing descriptor-like is accepted from user mode.
 - **I/O:** `SUBMIT` sends an input report. `GET_OUTPUT` pends until the host writes an output report.
 - **Hot-unplug.** Closing the handle, including when the process dies, deletes the pad.
-- **The pad's name.** VHF answers the HID string requests itself and has no setting for them, and SDL
-  names a controller after its HID product string. So a second small user-mode driver,
-  `driver/windows/scpadpad.c`, sits on each pad's HID collection. It answers the manufacturer, product
-  and serial-number string requests and passes every other request to the HID class driver unchanged.
-  Windows puts it only on scpad's pads: the host gives each pad's VHF device the hardware id
-  `VHF\SCPAD_SINPUT_PAD`, the pad's HID collection becomes `HID\SCPAD_SINPUT_PAD`, and that is the only id
-  `scpadpad.inf` matches. No service and no extra process are involved.
+- **The pad's name.** VHF answers the HID string requests itself and has no setting for them, so programs
+  that read the HID product string (SDL does) see Microsoft's generic VHF name. Until 2026-12 a second
+  user-mode driver, `scpadpad`, sat on each pad's HID collection and answered with "Virtual Steam
+  Controller". It is gone: in repeated plug and unplug tests Windows' UMDF reflector reported that
+  driver's host as failed while pads were being removed (System log events 10120 and 10111), even with
+  a driver that handled no requests. With it removed, 1,600 rounds of two of the driver tests logged
+  no crash. The cause inside Windows is not known.
 - **No elevation needed.** The INF lets interactive users open the device, so the app runs without
   admin rights. That is safe, because a caller can only create our fixed gamepad.
 - **Signing:** releases are to be signed through the SignPath Foundation's free open-source signing.

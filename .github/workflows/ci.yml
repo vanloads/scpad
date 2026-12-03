@@ -72,7 +72,7 @@ jobs:
           sudo python3 tools/sdl-check/run.py "$sdl_check" target/debug/examples/demo_pad
           sudo python3 tools/sdl-check/run.py "$sdl_check" target/debug/examples/demo_pad --generic
 
-  # Build the two UMDF2 drivers with the WDK NuGet package (nothing installed system-wide), upload
+  # Build the UMDF2 driver with the WDK NuGet package (nothing installed system-wide), upload
   # the UNSIGNED package, install it on the runner with install-beta.ps1 (a certificate made on the
   # runner only), test the pads, then uninstall and check nothing is left.
   windows-driver:
@@ -129,14 +129,14 @@ jobs:
 
       # The steps below run even when an earlier one failed, so one run shows everything.
       # The pad's device stack: VHF took our hardware id, the HID collection lists
-      # HID\SCPAD_SINPUT_PAD, and Windows chose scpadpad for it. Each failure names its check.
-      - name: Pad device stack (hardware ids, scpadpad bound)
+      # HID\SCPAD_SINPUT_PAD, and no extra driver sits on it. Each failure names its check.
+      - name: Pad device stack (hardware ids)
         shell: pwsh
         run: |
           cargo build -q -p scpad-client --example lifecycle
           ./driver/windows/check-pad.ps1
 
-      # HID I/O through scpadpad (strings, report layout, reads, writes, rumble), read latency,
+      # HID I/O (report layout, reads, writes, rumble), read latency,
       # two pads at once, unplug.
       - name: End-to-end test against the installed driver
         if: ${{ !cancelled() }}
@@ -184,6 +184,24 @@ jobs:
           python tools/sdl-check/run.py $sdl target/debug/examples/demo_pad.exe --generic
           if ($LASTEXITCODE) { exit 1 }
 
+      # Windows restarts a crashed user-mode driver, so every test above can pass although it crashed.
+      - name: No driver crash in the System log
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-DriverFrameworks-UserMode'; Id = 10110, 10111, 10116, 10120 } -ErrorAction SilentlyContinue)
+          if ($ev.Count) { $ev | ForEach-Object { $_.ToXml() }; Write-Error "$($ev.Count) driver crash events"; exit 1 }
+          Write-Host 'no driver crash events'
+
+      - name: Driver diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like '*scpad*' -or $_.InstanceId -like '*scpad*' } | Format-List *
+          Get-PnpDevice -Class HIDClass | Where-Object { $_.InstanceId -like '*VHF*' -or ($_.HardwareID -join ';') -like '*SCPAD*' } | Format-List Status, Present, FriendlyName, InstanceId, HardwareID, Service
+          Get-WinEvent -LogName 'Microsoft-Windows-DriverFrameworks-UserMode/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 200
+
       - name: Uninstall and check nothing is left
         if: ${{ !cancelled() }}
         shell: powershell
@@ -195,12 +213,3 @@ jobs:
           $left += Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -like '*scpad*'
           if ($left.Count) { $left | Format-List; Write-Error 'uninstall left things behind'; exit 1 }
           Write-Host 'uninstall clean'
-
-      - name: Driver diagnostics on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like '*scpad*' -or $_.InstanceId -like '*scpad*' } | Format-List *
-          Get-PnpDevice -Class HIDClass | Where-Object { $_.InstanceId -like '*VHF*' -or ($_.HardwareID -join ';') -like '*SCPAD*' } | Format-List Status, Present, FriendlyName, InstanceId, HardwareID, Service
-          Get-WinEvent -LogName 'Microsoft-Windows-DriverFrameworks-UserMode/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
-          Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 200

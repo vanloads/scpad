@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build the UNSIGNED scpad driver package into target\driver\package: scpad (the pad host) and
-# scpadpad (names the pads), a .dll, .inf and .cat each, plus the scripts in install\. Needs Visual
+# Build the UNSIGNED scpad driver package into target\driver\package: scpad.dll, scpad.inf and
+# scpad.cat, plus the scripts in install\. Needs Visual
 # Studio's C++ build tools. The WDK is not installed: Microsoft's official WDK NuGet package is
 # downloaded once into target\wdk (or pass -Wdk / set SCPAD_WDK to an unpacked package's "c" folder).
 #   powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1
@@ -43,8 +43,8 @@ $inc = "$Wdk\Include\wdf\umdf\$umdf", "$Wdk\Include\$sdkVer\shared", "$Wdk\Inclu
     ForEach-Object { "/I`"$_`"" }
 $defs = '/DUMDF_VERSION_MAJOR=2 /DUMDF_VERSION_MINOR=31 /DUNICODE /D_UNICODE /DNTDDI_VERSION=0x0A000008 /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00'
 $libs = "`"$Wdk\Lib\wdf\umdf\x64\$umdf\WdfDriverStubUm.lib`" kernel32.lib ntdll.lib"
-# Each driver and the libraries it needs beyond $libs: scpad also needs VHF's user-mode library.
-$drivers = [ordered]@{ scpad = "`"$Wdk\Lib\$sdkVer\um\x64\VhfUm.lib`""; scpadpad = '' }
+# The driver and the library it needs beyond $libs: VHF's user-mode library.
+$drivers = [ordered]@{ scpad = "`"$Wdk\Lib\$sdkVer\um\x64\VhfUm.lib`"" }
 foreach ($n in $drivers.Keys) {
     # C4324 (struct padded for alignment) is raised inside wdfrequest.h itself.
     $cl = "cl /nologo /c /W4 /WX /wd4324 /O2 /GS /guard:cf /Qspectre- /Zi $defs $($inc -join ' ') /Fo`"$obj\$n.obj`" /Fd`"$obj\$n.pdb`" `"$PSScriptRoot\$n.c`""
@@ -66,4 +66,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Inf2Cat failed' }
 foreach ($n in $drivers.Keys) {
     if (-not (Test-Path "$pkg\$n.cat")) { throw "Inf2Cat made no $n.cat" }
 }
-Write-Host "UNSIGNED package: $pkg (scpad and scpadpad: a .dll, .inf and .cat each, and the install scripts)"
+Write-Host "UNSIGNED package: $pkg (scpad.dll, scpad.inf, scpad.cat and the install scripts)"

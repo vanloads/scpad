@@ -4,12 +4,12 @@
 #   powershell -ExecutionPolicy Bypass -File install-beta.ps1
 #
 # 1. Copies the package (and uninstall.ps1) to %ProgramData%\scpad, which only administrators can change.
-# 2. Makes a code-signing certificate on this PC, signs scpad.cat and scpadpad.cat with it, DELETES its
+# 2. Makes a code-signing certificate on this PC, signs scpad.cat with it, DELETES its
 #    private key and checks that the key is gone. Only then is the certificate trusted (Root +
 #    TrustedPublisher, this PC only). If the key can't be deleted, it stops and trusts nothing.
 # 3. Creates the Root\scpad device and installs the scpad driver on it.
-# 4. Adds the scpadpad driver, which Windows puts on each pad when it appears.
-# 5. Plugs in a test pad for a moment, so Windows binds scpadpad before any app sees a pad.
+# 4. Removes scpadpad, the second driver that earlier betas had (it named the pads, and Windows kept
+#    reporting it as crashed).
 # Undo everything with uninstall.ps1. Released builds will be signed through SignPath instead.
 param([string]$Package = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
@@ -19,7 +19,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) { throw 'Run this from an Administrator PowerShell.' }
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw "The scpad driver is for 64-bit x64 Windows only (this is $env:PROCESSOR_ARCHITECTURE). Nothing was changed." }
 if ([Environment]::OSVersion.Version.Build -lt 19041) { throw 'The scpad driver needs Windows 10 version 2004 or later. Nothing was changed.' }
-$files = 'scpad.dll', 'scpad.inf', 'scpad.cat', 'scpadpad.dll', 'scpadpad.inf', 'scpadpad.cat' | ForEach-Object { Join-Path $Package $_ }
+$files = 'scpad.dll', 'scpad.inf', 'scpad.cat' | ForEach-Object { Join-Path $Package $_ }
 foreach ($f in $files) {
     if (-not (Test-Path $f)) { throw "Missing $f. Run the copy of this script in the package folder build.ps1 makes." }
 }
@@ -52,10 +52,8 @@ $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]:
 $keyName = $rsa.Key.KeyName; $keyProvider = $rsa.Key.Provider
 $rsa.Dispose()
 try {
-    foreach ($cat in 'scpad.cat', 'scpadpad.cat') {
-        $sig = Set-AuthenticodeSignature -FilePath (Join-Path $dest $cat) -Certificate $cert -HashAlgorithm SHA256
-        if ($sig.Status -notin 'Valid', 'UnknownError') { throw "Signing $cat failed: $($sig.StatusMessage)" }
-    }
+    $sig = Set-AuthenticodeSignature -FilePath (Join-Path $dest 'scpad.cat') -Certificate $cert -HashAlgorithm SHA256
+    if ($sig.Status -notin 'Valid', 'UnknownError') { throw "Signing scpad.cat failed: $($sig.StatusMessage)" }
 } finally {
     Remove-Item "Cert:\LocalMachine\My\$thumb" -DeleteKey -ErrorAction SilentlyContinue
 }
@@ -67,7 +65,7 @@ foreach ($storeName in 'Root', 'TrustedPublisher') {
     $store = New-Object System.Security.Cryptography.X509Certificates.X509Store $storeName, 'LocalMachine'
     $store.Open('ReadWrite'); $store.Add($public); $store.Close()
 }
-Write-Host "Signed scpad.cat and scpadpad.cat with a certificate trusted on this PC only (thumbprint $thumb). Its private key is deleted (checked)."
+Write-Host "Signed scpad.cat with a certificate trusted on this PC only (thumbprint $thumb). Its private key is deleted (checked)."
 
 # 3. Create the root device and install the driver on it (what devcon install does; Windows has
 #    no inbox command for it).
@@ -103,21 +101,6 @@ public static class ScpadSetup {
         if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hwid, inf, INSTALLFLAG_FORCE, out reboot)) throw new Win32Exception();
         return reboot;
     }
-
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] inBuf, int inLen, IntPtr outBuf, int outLen, out int returned, IntPtr overlapped);
-    const uint IOCTL_CREATE_PAD = 0x0022E004; // crates/scpad-proto/src/control.rs
-
-    // Plugs in one pad on pid.codes' test id (1209:0001) and returns its handle; closing the handle
-    // unplugs it. CREATE_PAD: size, protocol 2, index, output 0 (SInput), serial, 2 reserved, VID, PID.
-    public static Microsoft.Win32.SafeHandles.SafeFileHandle PlugTestPad() {
-        var h = CreateFileW(@"\\.\ScpadControl", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-        if (h.IsInvalid) throw new Win32Exception();
-        byte[] req = { 20, 0, 0, 0, 2, 0, 15, 0, 0x02, (byte)'W', (byte)'A', (byte)'R', (byte)'M', 0, 0, 0, 0x09, 0x12, 0x01, 0x00 };
-        int n;
-        if (!DeviceIoControl(h, IOCTL_CREATE_PAD, req, req.Length, IntPtr.Zero, 0, out n, IntPtr.Zero)) { var e = new Win32Exception(); h.Dispose(); throw e; }
-        return h;
-    }
 }
 '@
 if (-not (Get-PnpDevice -Class System -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains $HardwareId })) {
@@ -126,10 +109,16 @@ if (-not (Get-PnpDevice -Class System -ErrorAction SilentlyContinue | Where-Obje
 }
 $reboot = [ScpadSetup]::InstallDriver($HardwareId, (Join-Path $dest 'scpad.inf'))
 
-# 4. The pad driver. There is no device to create: Windows installs it on each pad when it appears.
-pnputil /add-driver (Join-Path $dest 'scpadpad.inf') /install | Out-Host
-if ($LASTEXITCODE -notin 0, 259, 3010) { throw "pnputil could not add scpadpad.inf (exit code $LASTEXITCODE)" }
-if ($LASTEXITCODE -eq 3010) { $reboot = $true }
+# 4. Earlier betas also installed scpadpad on each pad. Windows picks it again for every new pad as long
+#    as its package is here, so remove the package (its oemN.inf copy has catalog scpadpad.cat).
+Get-ChildItem (Join-Path $env:windir 'INF\oem*.inf') -ErrorAction SilentlyContinue |
+    Where-Object { Select-String -Path $_.FullName -Pattern '^\s*CatalogFile\s*=\s*scpadpad\.cat\s*$' -Quiet } |
+    ForEach-Object {
+        pnputil /delete-driver $_.Name /uninstall /force | Out-Host
+        if ($LASTEXITCODE -notin 0, 3010) { throw "pnputil could not remove the old scpadpad driver $($_.Name) (exit code $LASTEXITCODE)" }
+        if ($LASTEXITCODE -eq 3010) { $reboot = $true }
+        Write-Host 'Removed the scpadpad driver of an earlier beta.'
+    }
 
 # The driver just installed uses the new certificate: stop trusting the ones earlier installs left.
 foreach ($storeName in 'Root', 'TrustedPublisher') {
@@ -146,28 +135,6 @@ foreach ($id in 'VID_2E8A&PID_10C6', 'VID_1209&PID_0001') {
     Set-ItemProperty -Path $oem -Name OEMName -Value 'Virtual Steam Controller'
     # A per-user copy wins over it; drop a stale one (an older build's name) so Windows rereads it.
     Remove-Item -Path "HKCU:\System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\$id" -Recurse -ErrorAction SilentlyContinue
-}
-
-# 5. Plug in one test pad now, so Windows binds scpadpad to the pad id here and not in front of an
-#    app. The first pad on a PC otherwise shows the generic "HID VHF Driver" name for a few seconds,
-#    and Steam keeps the name it first sees. The test id (1209:0001) keeps that window away from
-#    the id real pads use (2E8A:10C6).
-if (-not $reboot) {
-    try {
-        $pad = [ScpadSetup]::PlugTestPad()
-        try {
-            $named = $false
-            for ($i = 0; $i -lt 120 -and -not $named; $i++) {
-                Start-Sleep -Milliseconds 500
-                $named = [bool](Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | Where-Object {
-                        $_.HardwareID -contains 'HID\SCPAD_SINPUT_PAD' -and $_.FriendlyName -eq 'Virtual Steam Controller' })
-            }
-            if ($named) { Write-Host 'Pad driver ready: a test pad came up as "Virtual Steam Controller".' }
-            else { Write-Warning 'A test pad did not get its name within 60 seconds; check-pad.ps1 shows why.' }
-        } finally { $pad.Dispose() }
-    } catch {
-        Write-Warning "Could not plug in a test pad ($($_.Exception.Message)). The first pad may show a generic name for a few seconds."
-    }
 }
 
 Start-Sleep -Seconds 2

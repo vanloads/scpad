@@ -9,7 +9,7 @@ mod common;
 
 use common::{talk_like_sdl, wait_for};
 use scpad_client::{Button, Pad, PadConfig, PadState, Probe, probe};
-use scpad_proto::{identity, sinput};
+use scpad_proto::sinput;
 use std::ffi::c_void;
 use std::time::Instant;
 
@@ -194,30 +194,6 @@ fn our_hid_paths() -> Vec<Vec<u16>> {
     found
 }
 
-/// A device's HID product string, or None while it can't be opened (e.g. mid-restart).
-fn product_name(path: &[u16]) -> Option<String> {
-    let mut buf = [0u16; 126];
-    // SAFETY: NUL-terminated path; the 252-byte buffer outlives the call; handle closed once.
-    unsafe {
-        let h = CreateFileW(
-            path.as_ptr(),
-            0,
-            3,
-            std::ptr::null_mut(),
-            3,
-            0,
-            std::ptr::null_mut(),
-        );
-        if h == INVALID {
-            return None;
-        }
-        let ok = HidD_GetProductString(h, buf.as_mut_ptr(), 252) != 0;
-        CloseHandle(h);
-        let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-        ok.then(|| String::from_utf16_lossy(&buf[..len]))
-    }
-}
-
 /// An overlapped HID handle with timed reads and writes, as hidapi uses.
 struct Hid(Handle);
 impl Drop for Hid {
@@ -346,21 +322,11 @@ fn pad_round_trip_through_hid() {
     };
     let created = Instant::now();
     let mut pad = Pad::create(&cfg).expect("create pad");
-    wait_for("HID device", 10, || our_hid_paths().into_iter().next());
+    let path = wait_for("HID device", 10, || our_hid_paths().into_iter().next());
     eprintln!("pad visible as HID after {:?}", created.elapsed());
-    // The very first pad on a machine can show VHF's own name ("HID VHF Driver") for a few
-    // seconds while Windows installs scpadpad on that device id for the first time; after that,
-    // every pad has its name from the start. Wait for it, and say how long it took.
-    let path = wait_for("pad named by scpadpad", 60, || {
-        our_hid_paths()
-            .into_iter()
-            .find(|p| product_name(p).as_deref() == Some(identity::PRODUCT_NAME))
-    });
-    eprintln!("pad named after {:?}", created.elapsed());
     let hid = Hid::open(&path);
 
-    // 0. What the pad is called, and its report layout. The strings come from the scpadpad
-    //    driver; the layout must pass through it untouched.
+    // 0. The report layout. The strings are VHF's own generic ones, so they are only printed.
     let product = hid.string(HidD_GetProductString);
     let manufacturer = hid.string(HidD_GetManufacturerString);
     let serial = hid.string(HidD_GetSerialNumberString);
@@ -370,9 +336,6 @@ fn pad_round_trip_through_hid() {
         "HID caps: usage {:04x}:{:04x}, input {} bytes, output {} bytes",
         caps.usage_page, caps.usage, caps.input_len, caps.output_len
     );
-    assert_eq!(product, identity::PRODUCT_NAME);
-    assert_eq!(manufacturer, identity::MANUFACTURER);
-    assert_eq!(serial, identity::serial_string(cfg.serial));
     assert_eq!((caps.usage_page, caps.usage), (0x01, 0x05), "a gamepad");
     assert_eq!(caps.input_len as usize, sinput::INPUT_REPORT_SIZE);
     assert_eq!(caps.output_len as usize, sinput::COMMAND_REPORT_SIZE);
@@ -389,8 +352,7 @@ fn pad_round_trip_through_hid() {
 }
 
 /// How long a report takes from `send` to a finished `ReadFile`, as a game's read loop sees it.
-/// Reads cross the scpadpad driver, so this includes what that driver costs. Prints the
-/// distribution.
+/// Prints the distribution.
 #[test]
 fn submit_to_read_latency() {
     if !usable() {

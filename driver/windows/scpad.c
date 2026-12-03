@@ -81,7 +81,7 @@ static const GUID XusbInterfaceGuid = SCPAD_XUSB_GUID_INIT;
 
 /* The pad's hardware ids (MULTI_SZ). VHF makes the first one the device id, which Plug and Play
  * accepts only as ENUMERATOR\NAME with exactly one backslash (else System log event 56). hidclass
- * turns it into the HID collection's id HID\SCPAD_SINPUT_PAD, which scpadpad.inf matches. VHF's
+ * turns it into the HID collection's id HID\SCPAD_SINPUT_PAD, which tells scpad's pads apart. VHF's
  * own id stays second, so Windows still installs the inbox HID stack (hidvhf.inf) on the pad. */
 static const WCHAR PadHardwareIds[] = L"VHF\\" SCPAD_PAD_HWID_W L"\0HID_DEVICE_SYSTEM_VHF\0";
 
@@ -521,8 +521,7 @@ static NTSTATUS CreatePad(PFILE_CONTEXT f, WDFREQUEST Request)
     }
 
     /* Stable identity per controller, so Windows keeps per-device settings: instance id
-     * "scpad_<serial hex>", and a container id whose last 6 bytes are the serial (scpadpad.c
-     * reads the pad's serial back from it). */
+     * "scpad_<serial hex>", and a container id whose last 6 bytes are the serial. */
     RtlCopyMemory(f->InstanceId, L"scpad_", 6 * sizeof(WCHAR));
     for (i = 0; i < 6; i++) {
         f->InstanceId[6 + 2 * i] = HexDigits[req->Serial[i] >> 4];

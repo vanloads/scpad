@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Remove the scpad driver completely: its devices, both driver packages (scpad and scpadpad), the
+# Remove the scpad driver completely: its devices, its package (and the scpadpad one of earlier betas), the
 # beta certificate, the controller name and the staged files. Close apps using scpad first: Windows
 # waits for open pads before it removes the device. Run from an Administrator PowerShell:
 #   powershell -ExecutionPolicy Bypass -File uninstall.ps1
@@ -19,7 +19,8 @@ $pads | Sort-Object { $_.HardwareID -contains 'VHF\SCPAD_SINPUT_PAD' } |
     ForEach-Object { pnputil /remove-device "$($_.InstanceId)" | Out-Null }
 if ($pads.Count) { Write-Host "Removed $($pads.Count) remembered pad device(s)." }
 
-# 2. The driver store keeps each package as an oemN.inf copy; ours have catalog scpad.cat or scpadpad.cat.
+# 2. The driver store keeps each package as an oemN.inf copy; ours have catalog scpad.cat
+#    (or scpadpad.cat, from an earlier beta).
 Write-Host '2/5 Removing the driver packages...'
 Get-ChildItem (Join-Path $env:windir 'INF\oem*.inf') -ErrorAction SilentlyContinue |
     Where-Object { Select-String -Path $_.FullName -Pattern '^\s*CatalogFile\s*=\s*scpad(pad)?\.cat\s*$' -Quiet } |

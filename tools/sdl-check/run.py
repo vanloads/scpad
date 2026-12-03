@@ -20,8 +20,8 @@ import sys
 import time
 
 # The pad uses SInput's generic id, which stock SDL 3.4+ accepts, so this checks what an
-# unpatched SDL game sees. SDL names that id after the HID product string: uhid's name on Linux,
-# and on Windows the string the scpadpad driver answers with (driver/windows/README.md).
+# unpatched SDL game sees. SDL names that id after the HID product string: uhid's name on Linux. On
+# Windows VHF answers with its own generic strings, so name and serial are checked on Linux only.
 NAME = "Virtual Steam Controller"
 
 COMMON = [
@@ -34,8 +34,6 @@ COMMON = [
 ]
 
 SINPUT = COMMON + [
-    ("name", rf"^name: {NAME}$"),
-    ("serial", r"^vid:pid 2e8a:10c6  serial: 02-5c-9a-d0-00-07$"),
     ("SDL type steam", r"^type: steam \(12\)"),
     ("capabilities", r"^joystick: 20 buttons, 6 axes, 1 hats; touchpads: 2; gyro: 1; accel: 1$"),
     ("gyro 100 dps on x", r"^gyro rad/s: 1\.745 0\.000 -?0\.000$"),
@@ -44,6 +42,12 @@ SINPUT = COMMON + [
     ("rumble on", r"host command: Rumble \{ left: 200, right: 52 \}"),
     ("rumble off after 500 ms", r"host command: Rumble \{ left: 0, right: 0 \}"),
 ]
+
+if sys.platform != "win32":
+    SINPUT += [
+        ("name", rf"^name: {NAME}$"),
+        ("serial", r"^vid:pid 2e8a:10c6  serial: 02-5c-9a-d0-00-07$"),
+    ]
 
 GENERIC = COMMON + [
     ("scpad's mapping in use", r"^mapping: [0-9a-f]{32},Virtual Steam Controller,"),

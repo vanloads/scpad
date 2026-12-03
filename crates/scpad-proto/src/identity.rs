@@ -37,7 +37,8 @@ pub const ALLOWED: [UsbId; 2] = [SINPUT_GENERIC, SCPAD_TEST];
 /// bcdDevice-style version of the virtual device (1.00).
 pub const DEVICE_VERSION: u16 = 0x0100;
 
-/// The HID product string, and the name SDL shows.
+/// The pad's name: its HID product string on Linux, and what joy.cpl shows on Windows. On Windows VHF
+/// answers the HID string requests itself, with its own generic name.
 pub const PRODUCT_NAME: &str = "Virtual Steam Controller";
 
 /// The HID manufacturer string: empty, as on a USB device without one. SDL (and Steam through it)
@@ -46,8 +47,8 @@ pub const PRODUCT_NAME: &str = "Virtual Steam Controller";
 pub const MANUFACTURER: &str = "";
 
 /// Windows: the first hardware id of each pad's VHF device. hidclass derives the pad's HID
-/// collection id from it (`HID\SCPAD_SINPUT_PAD`), which is what `scpadpad.inf` matches, so the
-/// pad driver binds to scpad's pads only.
+/// collection id from it (`HID\SCPAD_SINPUT_PAD`), which tells scpad's pads from other VHF
+/// devices.
 pub const WINDOWS_PAD_HWID: &str = "SCPAD_SINPUT_PAD";
 
 /// Windows: every pad's container id is `{5C9AD000-5C9A-4000-80ii-ssssssssssss}` (`ii` = pad

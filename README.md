@@ -75,7 +75,8 @@ real controller --HID--> controller app --PadState--> scpad-client
 6. **XInput mode** (opt-in, per pad, Windows) creates no HID device. The driver answers the requests of the XInput
    DLLs on an XUSB interface, which is enabled only while such a pad exists.
 
-A second small driver, `scpadpad`, only gives the pad its name. scpad does no remapping, never opens the real controller and
+On Windows, programs that read the HID product string see Microsoft's generic VHF name, not "Virtual Steam Controller"
+(`docs/DESIGN.md` says why). scpad does no remapping, never opens the real controller and
 makes no network connections. The optional `scpad-dsu` library listens on `127.0.0.1:26760` only when an app starts it.
 `docs/DESIGN.md` has the full reasoning.
 

@@ -4,7 +4,7 @@
 # what Windows made of it, and checks:
 #   1. the pad's VHF device lists VHF\SCPAD_SINPUT_PAD and runs the inbox HID stack (mshidkmdf);
 #   2. its HID collection lists HID\SCPAD_SINPUT_PAD (after VHF's own HID\HID_DEVICE_SYSTEM_VHF);
-#   3. Windows chose scpadpad for that collection (scpadpad.inf, service WUDFRd, no filters).
+#   3. no driver of ours sits on that collection (service not WUDFRd, no filters).
 #
 #   powershell -ExecutionPolicy Bypass -File driver\windows\check-pad.ps1
 param([string]$Lifecycle = (Join-Path $PSScriptRoot '..\..\target\debug\examples\lifecycle.exe'))
@@ -55,15 +55,11 @@ $c = @($rows | Where-Object { $_.InstanceId -like 'HID\*' -and $_.HardwareIds -c
 if (-not $c) {
     $failed += "2: no HID collection has the hardware id HID\$PadId."
 } else {
-    $infPath = Join-Path $env:windir "INF\$($c.Inf)"
-    $ours = $c.Inf -and (Test-Path $infPath) -and (Select-String -Path $infPath -Pattern '^\s*CatalogFile\s*=\s*scpadpad\.cat\s*$' -Quiet)
-    if (-not $ours) { $failed += "3: the collection's driver is '$($c.Inf)', not scpadpad.inf." }
-    if ($c.Service -ne 'WUDFRd') { $failed += "3: the collection's service is '$($c.Service)', not WUDFRd." }
+    if ($c.Service -eq 'WUDFRd') { $failed += "3: a user-mode driver ($($c.Inf)) is on the collection." }
     if ($c.UpperFilters -or $c.LowerFilters) { $failed += '3: the collection has filter drivers.' }
-    if ($c.Name -ne 'Virtual Steam Controller') { $failed += "3: the collection is named '$($c.Name)'." }
 }
 if ($failed) {
     $failed | ForEach-Object { Write-Host "CHECK FAILED $_" }
     exit 1
 }
-Write-Host "PAD STACK OK: VHF device and HID collection carry $PadId; scpadpad is the collection's driver."
+Write-Host "PAD STACK OK: VHF device and HID collection carry $PadId; no extra driver on the collection."

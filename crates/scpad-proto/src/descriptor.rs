@@ -98,7 +98,7 @@ pub const fn crc32(data: &[u8]) -> u32 {
 /// The descriptor as a C header, for the Windows driver (`driver/windows/`). A test checks the
 /// committed header equals this, so the two can never drift.
 pub fn c_header() -> String {
-    use crate::identity::{ALLOWED, DEVICE_VERSION, MANUFACTURER, PRODUCT_NAME, WINDOWS_PAD_HWID};
+    use crate::identity::{ALLOWED, DEVICE_VERSION, WINDOWS_PAD_HWID};
     let ids: Vec<String> = ALLOWED
         .iter()
         .map(|id| format!("{{ 0x{:04X}, 0x{:04X} }}", id.vendor, id.product))
@@ -129,8 +129,6 @@ static const unsigned short SCPAD_ALLOWED_IDS[{n}][2] = {{ {ids} }};
 #define SCPAD_PROTOCOL_VERSION {proto}
 #define SCPAD_DESCRIPTOR_CRC32 0x{DESCRIPTOR_CRC32:08X}u
 
-#define SCPAD_PRODUCT_W L"{PRODUCT_NAME}"
-#define SCPAD_MANUFACTURER_W L"{MANUFACTURER}"
 #define SCPAD_PAD_HWID_W L"{WINDOWS_PAD_HWID}"
 #define SCPAD_CONTAINER_DATA1 0x{d1:08X}u
 #define SCPAD_CONTAINER_DATA2 0x{d2:04X}
