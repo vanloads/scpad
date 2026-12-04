@@ -93,6 +93,7 @@ controller. Please open an issue with your own results, good or bad.
 |---|---|---|
 | **Rocket League** (Steam) | XInput mode on, Steam Input off | **Works** |
 | **Counter-Strike 2** | Steam Input off | **The virtual pad does not work as a controller.** It was set up with a keyboard and mouse layout made in the controller app instead |
+| **Clair Obscur: Expedition 33** (UE5) | XInput mode on | **Works with XInput mode** (after the `WM_DEVICECHANGE` fix). Before it, a pad turned on while the game ran was not seen. Checked by hand by sending the same Windows notice manually, not yet with a build containing the fix. To turn the pad on while the game runs as administrator, the controller app must run as administrator too |
 | **Aksun Demo** (Unity 6) | Steam pad and XInput mode, Steam Input off | **Does not work.** The game uses Windows.Gaming.Input, which does not see the XInput-mode pad |
 
 Automated checks also cover the pad through SDL3, Windows.Gaming.Input, the XInput DLLs and Linux `uhid`. They

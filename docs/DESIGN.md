@@ -84,6 +84,33 @@
   is never both, so a game never sees the same controller twice.
 - **Limits:** XInput has no grips, back buttons, trackpads or gyro; the app maps those. At most 4
   XInput-mode pads. Linux has no XInput mode (games there read the SInput pad).
+- **Telling games a pad arrived.** No devnode is added, so Windows broadcasts no `WM_DEVICECHANGE`.
+  Unreal Engine's XInput code (UE4 and UE5) polls the four XInput slots for *new* pads only at startup
+  and when its window gets `WM_DEVICECHANGE`; pads it already has are read every frame. So a pad turned
+  on while such a game runs stayed invisible, although XInput itself reported it connected. Seen in
+  Clair Obscur: Expedition 33 (UE5); broadcasting `WM_DEVICECHANGE` / `DBT_DEVNODES_CHANGED` by hand
+  made the pad appear at once. Games that poll every slot (Rocket League, UE3) never had the problem.
+  - **The fix:** `scpad-client` broadcasts `WM_DEVICECHANGE` with `DBT_DEVNODES_CHANGED` (what Windows
+    itself sends when a devnode comes or goes) to all top-level windows after an XInput-mode pad is
+    created and after it is removed: `SendMessageTimeout(HWND_BROADCAST, ..., SMTO_ABORTIFHUNG, 1 s)`
+    on a short-lived thread, 250 ms after the change and again 1 s later. The slot is connected before
+    `CREATE_PAD` returns; the delay gives xinput1_4 time to see a freshly enabled XUSB interface, and
+    the second notice covers a game that was busy. The receiving games only re-poll four slots.
+  - **UIPI limit:** a process can't send `WM_DEVICECHANGE` to a window of a higher integrity level, and
+    the broadcast skips such windows silently. An app running without admin rights therefore can't
+    reach an elevated game. Run both at the same level, or turn the pad on before starting the game.
+    The broadcast also only reaches windows on the app's own desktop and session.
+  - **Could the driver send a real PnP notice instead?** Not with today's design. Enabling the XUSB
+    interface (`WdfDeviceSetDeviceInterfaceStateEx`) only raises a device-interface arrival
+    (`DBT_DEVICEARRIVAL`, `DBT_DEVTYP_DEVICEINTERFACE`) for programs that registered for that interface
+    class, which Unreal doesn't do, and it happens only for the first XInput-mode pad. Windows
+    broadcasts `DBT_DEVNODES_CHANGED` only when a devnode is added or removed. A UMDF2 driver can't
+    enumerate child devnodes of its own; the one it can make is a VHF (HID) child. A short-lived or
+    per-pad HID child with a vendor-defined usage page would make Windows send the broadcast from the
+    system side, which UIPI doesn't block, but it would be an extra HID device that SDL and other
+    raw-HID readers enumerate, against "XInput mode creates no device". A software device
+    (`SwDeviceCreate`) needs admin rights, which the app is designed not to need. Neither is done;
+    the client-side broadcast covers the common case where the app and the game run at the same level.
 
 ## Client library
 - **API:** `scpad-client`: `probe()` → Available / NotInstalled / NoPermission / Incompatible;

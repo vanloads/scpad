@@ -3,6 +3,9 @@
 use crate::{HostCommand, PadConfig, Probe};
 use std::io;
 
+/// Windows only: no XInput mode here.
+pub fn announce_device_change() {}
+
 pub fn probe() -> Probe {
     Probe::NotInstalled
 }

@@ -1,7 +1,7 @@
 //! Windows backend: one handle on `\\.\ScpadControl` per pad (docs/DESIGN.md). The UMDF2 driver
 //! deletes the pad when the handle closes, including when the process dies.
 //!
-//! Plain Win32 FFI (kernel32 only), no extra crates. The handle is overlapped so the reader
+//! Plain Win32 FFI (kernel32, plus user32 for the device-change notice), no extra crates. The handle is overlapped so the reader
 //! thread's pended GET_OUTPUT never blocks SUBMIT on the same handle.
 
 use crate::{HostCommand, PadConfig, Probe};
@@ -56,6 +56,76 @@ unsafe extern "system" {
     fn CreateEventW(sa: *mut c_void, manual_reset: i32, initial: i32, name: *const u16) -> Handle;
     fn CancelIoEx(h: Handle, ov: *mut Overlapped) -> i32;
     fn CloseHandle(h: Handle) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SendMessageTimeoutW(
+        hwnd: Handle,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        flags: u32,
+        timeout_ms: u32,
+        result: *mut usize,
+    ) -> isize;
+}
+
+const HWND_BROADCAST: Handle = 0xffff as Handle;
+const WM_DEVICECHANGE: u32 = 0x0219;
+const DBT_DEVNODES_CHANGED: usize = 0x0007;
+const SMTO_ABORTIFHUNG: u32 = 0x0002;
+
+/// When the device-change notice goes out, each delay after the previous one.
+///
+/// The driver marks the XInput slot connected before CREATE_PAD returns, but the first XInput pad
+/// also switches on the XUSB interface, and xinput1_4 may learn about that interface a moment
+/// later. A game that re-polls too early would find nothing and wait for the next notice, so the
+/// first one waits 250 ms (unnoticeable when switching a pad on). The second, a second later,
+/// is insurance for a slow system or a game busy loading; it costs one broadcast and games only
+/// re-poll the four slots on it. On removal the same delays let the handle close first. (A
+/// process that exits right after dropping its pad may never send the removal notice; games
+/// still notice a pad going away, because they poll the pads they already have.)
+const NOTICE_DELAYS: [std::time::Duration; 2] = [
+    std::time::Duration::from_millis(250),
+    std::time::Duration::from_millis(1000),
+];
+
+/// Tells every top-level window on this desktop that "devices changed", as Windows does when a
+/// devnode comes or goes. An XInput-mode pad adds no devnode, so Windows sends nothing, and games
+/// that look for new XInput pads only on this message (Unreal Engine) would never see it
+/// (docs/DESIGN.md). Runs on its own short-lived thread, so the caller never waits on a slow
+/// window.
+pub fn announce_device_change() {
+    let spawned = std::thread::Builder::new()
+        .name("scpad-devchange".into())
+        .spawn(|| {
+            for delay in NOTICE_DELAYS {
+                std::thread::sleep(delay);
+                broadcast_devnodes_changed();
+            }
+        });
+    // Best effort: without the notice the pad still works in games that poll.
+    drop(spawned);
+}
+
+fn broadcast_devnodes_changed() {
+    let mut result = 0usize;
+    // SAFETY: no pointers are passed (lparam 0). SMTO_ABORTIFHUNG skips hung windows at once and
+    // the 1 s timeout bounds the wait on each responsive one (Windows applies it per window;
+    // a game's handler only sets a flag). We are on our own thread, so waiting is harmless. Windows of higher integrity (an elevated game when
+    // we are not) are skipped by UIPI; the call still returns.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_DEVICECHANGE,
+            DBT_DEVNODES_CHANGED,
+            0,
+            SMTO_ABORTIFHUNG,
+            1000,
+            &mut result,
+        )
+    };
 }
 
 /// An owned Win32 handle, shared between the pad and its reader thread.

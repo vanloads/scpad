@@ -92,6 +92,14 @@ pub fn probe() -> Probe {
     backend::probe()
 }
 
+/// Whether creating or removing a pad of this output must be announced with a broadcast
+/// WM_DEVICECHANGE (Windows). An XInput-mode pad adds no device node, so Windows announces
+/// nothing, and Unreal Engine games look for new XInput pads only at startup and on that message.
+/// An SInput pad is a real HID device, so Windows announces it itself.
+fn needs_device_change_notice(output: Output) -> bool {
+    cfg!(windows) && output == Output::XInput
+}
+
 /// How a new pad presents itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PadConfig {
@@ -199,6 +207,9 @@ impl Pad {
             output: cfg.output,
         };
         pad.send(&PadState::default())?;
+        if needs_device_change_notice(cfg.output) {
+            backend::announce_device_change();
+        }
         Ok(pad)
     }
 
@@ -234,6 +245,21 @@ impl Drop for Pad {
             }
             let _ = r.join();
         }
-        // The reader's Arc is gone, so the device is removed with ours.
+        // The reader's Arc is gone, so the device is removed with ours, right after this
+        // returns and well before the first notice goes out.
+        if needs_device_change_notice(self.output) {
+            backend::announce_device_change();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_change_notice_only_for_xinput_pads_on_windows() {
+        assert!(!needs_device_change_notice(Output::SInput));
+        assert_eq!(needs_device_change_notice(Output::XInput), cfg!(windows));
     }
 }

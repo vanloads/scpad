@@ -18,6 +18,9 @@ fn open_uhid() -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// Windows only: no XInput mode here.
+pub fn announce_device_change() {}
+
 pub fn probe() -> Probe {
     match open_uhid() {
         Ok(_) => Probe::Available {
