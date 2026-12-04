@@ -78,7 +78,7 @@ jobs:
   windows-driver:
     name: Windows driver
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       WDK_VERSION: 10.0.26100.6584
     steps:
@@ -195,6 +195,29 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python tools/sdl-check/run.py $sdl target/debug/examples/demo_pad.exe --generic
           if ($LASTEXITCODE) { exit 1 }
+
+      # What each controller API sees of the Steam pad and of an XInput-mode pad: SDL2 2.32, SDL3 3.2
+      # and 3.4 (default hints, and with scpad's mapping lines), GLFW 3.4, DirectInput 8, XInput,
+      # Windows.Gaming.Input and GameInput. Libraries are built from source at pinned commits. The
+      # table goes to the job summary and the api-matrix artifact; only what must hold today is
+      # asserted (tools/api-matrix/run.py), the rest is a measurement.
+      - name: Controller API matrix
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $probes = (python tools/api-matrix/build.py | Select-Object -Last 1)
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build -p scpad-client --example demo_pad
+          python tools/api-matrix/run.py $probes target/debug/examples/demo_pad.exe
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Upload the API matrix
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-matrix
+          path: target/api-matrix/matrix.md
+          if-no-files-found: warn
 
       # Windows restarts a crashed user-mode driver, so every test above can pass although it crashed.
       - name: No driver crash in the System log

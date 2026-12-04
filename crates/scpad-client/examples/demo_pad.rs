@@ -6,8 +6,13 @@
 //! left grip touched (scpad capsense only); 3-6 neutral; then exit. The neutral part is long because
 //! sdl_check reads its last state about 3.4 s after it opens the pad, and an unplugged pad reads
 //! differently: SDL then puts an axis that jumped to the middle first back there, not at rest.
+//!
+//! `demo_pad hold [xinput]` (used by `tools/api-matrix`): neutral for 3 s, then the same pose held
+//! until stdin closes (or 30 s), then neutral for 0.3 s and drop. `xinput` makes an XInput-mode pad.
 
-use scpad_client::{Button, Imu, Pad, PadConfig, PadState, Probe, Touch, probe};
+use scpad_client::{Button, Imu, Output, Pad, PadConfig, PadState, Probe, Touch, probe};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -27,8 +32,15 @@ fn main() {
     if !matches!(p, Probe::Available { .. }) {
         std::process::exit(1);
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let hold = args.first().map(String::as_str) == Some("hold");
     let cfg = PadConfig {
         serial: [0x02, 0x5c, 0x9a, 0xd0, 0x00, 0x07],
+        output: if hold && args.iter().any(|a| a == "xinput") {
+            Output::XInput
+        } else {
+            Output::SInput
+        },
         ..PadConfig::default()
     };
     let mut pad = Pad::create(&cfg).expect("create pad");
@@ -50,11 +62,30 @@ fn main() {
     pose.imu.accel = [0, 0, 8192]; // controller z = +0.5 g
     pose.imu.gyro = [1638, 0, 0]; // controller x = +100 dps
 
+    // In hold mode, stdin closing ends the pose; the pad then goes neutral and is dropped.
+    let stop = Arc::new(AtomicBool::new(false));
+    if hold {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            stop.store(true, Ordering::Relaxed);
+        });
+    }
+    let (pose_from, mut pose_until, mut end) = if hold {
+        (3.0, 30.0, 30.3)
+    } else {
+        (1.0, 3.0, 6.0)
+    };
+
     let start = Instant::now();
     let mut ts = 0u32;
-    while start.elapsed() < Duration::from_secs(6) {
+    while start.elapsed().as_secs_f32() < end {
         let t = start.elapsed().as_secs_f32();
-        let mut s = if (1.0..3.0).contains(&t) {
+        if hold && pose_until > t && stop.load(Ordering::Relaxed) {
+            pose_until = t;
+            end = t + 0.3;
+        }
+        let mut s = if (pose_from..pose_until).contains(&t) {
             pose
         } else {
             PadState::default()
