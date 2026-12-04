@@ -29,8 +29,9 @@ LIBS = {
 
 
 def run(*cmd, cwd=None):
-    print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
+    # Build output goes to stderr, so the log shows it and stdout's last line stays the manifest path.
+    print("+", " ".join(str(c) for c in cmd), file=sys.stderr, flush=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True, stdout=sys.stderr)
 
 
 def head(src):
