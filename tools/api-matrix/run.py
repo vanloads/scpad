@@ -26,10 +26,12 @@ PROBE_TIMEOUT = 12  # seconds the probe watches at most
 
 PADS = [("Steam (SInput)", []), ("Xbox (XInput mode)", ["xinput"])]
 
-# (label, probe name in probes.json, extra args, use scpad's SDL mapping)
+# (label, probe name in probes.json, extra args, use scpad's SDL mapping, extra environment)
 ROWS = [
     ("SDL2 2.32", "sdl2", [], False),
     ("SDL2 2.32 + mapping", "sdl2", [], True),
+    # SDL2's WGI backend (on by default) takes over XInput devices; this row shows SDL2 without it.
+    ("SDL2 2.32, WGI hint off", "sdl2", [], False, {"SDL_JOYSTICK_WGI": "0"}),
     ("SDL3 3.2", "sdl3.2", [], False),
     ("SDL3 3.2 + mapping", "sdl3.2", [], True),
     ("SDL3 3.4", "sdl3.4", [], False),
@@ -54,6 +56,8 @@ def one_gamepad(backend=""):
 ASSERT = [
     ("Steam (SInput)", "SDL3 3.4", one_gamepad("[HIDAPI]"), "SDL 3.4 reads the Steam pad as one full gamepad (HIDAPI SInput)"),
     ("Steam (SInput)", "WGI Gamepad", one_gamepad(), "Windows.Gaming.Input lists the Steam pad as one Gamepad with the right reading"),
+    ("Steam (SInput)", "GameInput", one_gamepad(), "GameInput lists the Steam pad as one gamepad with the right reading"),
+    ("Steam (SInput)", "SDL2 2.32 + mapping", one_gamepad("[DirectInput]"), "SDL2 with scpad's mapping reads the Steam pad as one mapped gamepad"),
     ("Xbox (XInput mode)", "XInput", lambda r: r["devices"] == 1 and r["pose"] == "ok", "XInput reads the XInput-mode pad in one slot"),
 ]
 
@@ -67,9 +71,10 @@ def parse_rows(text):
     return rows
 
 
-def measure(probe, args, label, mapping, pad_args, demo_pad, sdl_config):
+def measure(probe, args, label, mapping, extra_env, pad_args, demo_pad, sdl_config):
     env = dict(os.environ)
     env.pop("SDL_GAMECONTROLLERCONFIG", None)
+    env.update(extra_env)
     if mapping:
         env["SDL_GAMECONTROLLERCONFIG"] = sdl_config
     demo = subprocess.Popen([demo_pad, "hold", *pad_args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -113,8 +118,8 @@ def main():
 
     results = {}  # (pad, api) -> row
     for pad, pad_args in PADS:
-        for label, name, args, mapping in ROWS:
-            for row in measure(probes[name], args, label, mapping, pad_args, demo_pad, sdl_config):
+        for label, name, args, mapping, *extra in ROWS:
+            for row in measure(probes[name], args, label, mapping, extra[0] if extra else {}, pad_args, demo_pad, sdl_config):
                 results[(pad, row["api"])] = row
 
     failed = []
