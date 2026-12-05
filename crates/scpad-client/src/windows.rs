@@ -4,7 +4,7 @@
 //! Plain Win32 FFI (kernel32, plus user32 for the device-change notice), no extra crates. The handle is overlapped so the reader
 //! thread's pended GET_OUTPUT never blocks SUBMIT on the same handle.
 
-use crate::{HostCommand, PadConfig, Probe};
+use crate::{PadConfig, Probe};
 use scpad_proto::{control, descriptor, sinput};
 use std::ffi::c_void;
 use std::io;
@@ -276,11 +276,12 @@ impl Device {
         ioctl(&self.0, control::IOCTL_SUBMIT, report, &mut []).map(drop)
     }
 
-    /// Pends until the host writes an output report; fails once cancelled or the pad is gone.
-    pub fn read_command(&self) -> io::Result<Option<HostCommand>> {
+    /// Pends until the host writes an output report, then returns its raw bytes (the whole
+    /// GET_OUTPUT buffer); fails once cancelled or the pad is gone.
+    pub fn read_output(&self) -> io::Result<Option<Vec<u8>>> {
         let mut buf = [0u8; sinput::COMMAND_REPORT_SIZE];
         let n = ioctl(&self.0, control::IOCTL_GET_OUTPUT, &[], &mut buf)?;
-        Ok(sinput::parse_output(&buf[..n]))
+        Ok(Some(buf[..n].to_vec()))
     }
 
     pub fn wake_reader(&self) {

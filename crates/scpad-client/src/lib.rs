@@ -22,14 +22,15 @@ pub use scpad_proto::{Button, Imu, PadState, Power, Touch};
 
 use scpad_proto::{sinput, xinput};
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 // Each backend has `probe()` and a `Device`, one virtual pad: `create`, `submit` (one input
-// report), `read_command` (the next host command, or None after a short wait) and `wake_reader`
-// (unblocks a pending `read_command`). Dropping the `Device` removes the pad.
+// report), `read_output` (the raw bytes of the next output report from the host, or None after a
+// short wait) and `wake_reader` (unblocks a pending `read_output`). Dropping the `Device` removes the pad.
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod backend;
@@ -100,6 +101,82 @@ fn needs_device_change_notice(output: Output) -> bool {
     cfg!(windows) && output == Output::XInput
 }
 
+/// Which way a [`Tap`]'s bytes went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapDirection {
+    /// A report the app handed to the driver for games to read: every SInput or XInput input
+    /// report (the neutral one on drop included) and the features reply.
+    ToGame,
+    /// A raw output report a game wrote to the pad (rumble, player LED, features request, ...),
+    /// exactly as the driver returned it, before parsing.
+    FromGame,
+}
+
+/// One raw report seen by a pad's tap ([`Pad::set_tap`]). For diagnostics only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tap {
+    pub direction: TapDirection,
+    /// The pad's output mode: says how to read `bytes` for [`TapDirection::ToGame`] (an SInput
+    /// report with its id first, or an `XINPUT_GAMEPAD`).
+    pub output: Output,
+    /// The raw bytes, as submitted to or returned by the driver (Windows) or `/dev/uhid` (Linux).
+    pub bytes: Vec<u8>,
+    /// When the bytes were submitted or returned.
+    pub at: Instant,
+    /// [`TapDirection::FromGame`]: the parsed command, None when the bytes are not one.
+    pub command: Option<HostCommand>,
+}
+
+/// Where a pad's raw reports go while someone listens. Shared with the reader thread. Off
+/// (no sender) it costs one atomic load per report.
+#[derive(Default)]
+struct TapSlot {
+    on: AtomicBool,
+    tx: Mutex<Option<Sender<Tap>>>,
+}
+
+impl TapSlot {
+    fn set(&self, tx: Option<Sender<Tap>>) {
+        let mut slot = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        self.on.store(tx.is_some(), Ordering::Release);
+        *slot = tx;
+    }
+
+    fn emit(
+        &self,
+        output: Output,
+        direction: TapDirection,
+        bytes: &[u8],
+        command: Option<HostCommand>,
+    ) {
+        if !self.on.load(Ordering::Acquire) {
+            return;
+        }
+        let mut slot = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(tx) = slot.as_ref() else { return };
+        let tap = Tap {
+            direction,
+            output,
+            bytes: bytes.to_vec(),
+            at: Instant::now(),
+            command,
+        };
+        // The listener went away: stop tapping.
+        if tx.send(tap).is_err() {
+            *slot = None;
+            self.on.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// The input report for a state, as the driver takes it for this output.
+fn pack(output: Output, s: &PadState) -> Vec<u8> {
+    match output {
+        Output::SInput => sinput::pack_input(s).to_vec(),
+        Output::XInput => xinput::pack_gamepad(s).to_vec(),
+    }
+}
+
 /// How a new pad presents itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PadConfig {
@@ -146,6 +223,7 @@ impl Default for PadConfig {
 pub struct Pad {
     dev: Arc<backend::Device>,
     stop: Arc<AtomicBool>,
+    tap: Arc<TapSlot>,
     reader: Option<JoinHandle<()>>,
     commands: Receiver<HostCommand>,
     last: PadState,
@@ -178,22 +256,32 @@ impl Pad {
             serial: cfg.serial,
         });
         let stop = Arc::new(AtomicBool::new(false));
+        let tap = Arc::new(TapSlot::default());
+        let output = cfg.output;
         let (tx, commands) = mpsc::channel();
         let reader = {
-            let (dev, stop) = (dev.clone(), stop.clone());
+            let (dev, stop, tap) = (dev.clone(), stop.clone(), tap.clone());
             std::thread::Builder::new()
                 .name(format!("scpad-pad{}", cfg.index))
                 .spawn(move || {
                     while !stop.load(Ordering::Relaxed) {
-                        match dev.read_command() {
-                            Ok(Some(HostCommand::FeaturesRequest)) => {
+                        let raw = match dev.read_output() {
+                            Ok(Some(raw)) => raw,
+                            Ok(None) => continue,
+                            Err(_) => return, // cancelled on drop, or the pad is gone
+                        };
+                        // The raw bytes are kept until the tap has them.
+                        let cmd = sinput::parse_output(&raw);
+                        tap.emit(output, TapDirection::FromGame, &raw, cmd);
+                        match cmd {
+                            Some(HostCommand::FeaturesRequest) => {
                                 let _ = dev.submit(&features);
+                                tap.emit(output, TapDirection::ToGame, &features, None);
                             }
-                            Ok(Some(cmd)) => {
+                            Some(cmd) => {
                                 let _ = tx.send(cmd);
                             }
-                            Ok(None) => {}
-                            Err(_) => return, // cancelled on drop, or the pad is gone
+                            None => {}
                         }
                     }
                 })?
@@ -201,6 +289,7 @@ impl Pad {
         let mut pad = Pad {
             dev,
             stop,
+            tap,
             reader: Some(reader),
             commands,
             last: PadState::default(),
@@ -220,10 +309,19 @@ impl Pad {
     }
 
     fn submit(&self, s: &PadState) -> io::Result<()> {
-        match self.output {
-            Output::SInput => self.dev.submit(&sinput::pack_input(s)),
-            Output::XInput => self.dev.submit(&xinput::pack_gamepad(s)),
-        }
+        let report = pack(self.output, s);
+        let r = self.dev.submit(&report);
+        self.tap
+            .emit(self.output, TapDirection::ToGame, &report, None);
+        r
+    }
+
+    /// Diagnostics: send a copy of every raw report to `tx` ([`Tap`]): each input report
+    /// submitted for games (`send`, the features reply, the neutral report on drop) and each raw
+    /// output report games wrote, before it is parsed. `None` stops it. Off by default; while
+    /// off it costs one atomic load per report. A dropped receiver also stops it.
+    pub fn set_tap(&self, tx: Option<Sender<Tap>>) {
+        self.tap.set(tx);
     }
 
     /// The next command from the host (rumble, player LED, ...), if any. Features requests are
@@ -256,6 +354,63 @@ impl Drop for Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tap_off_sends_nothing_and_on_sends_the_raw_bytes() {
+        let slot = TapSlot::default();
+        slot.emit(Output::SInput, TapDirection::ToGame, &[1, 2, 3], None);
+        let (tx, rx) = mpsc::channel();
+        slot.set(Some(tx));
+        let report = pack(Output::SInput, &PadState::default());
+        slot.emit(Output::SInput, TapDirection::ToGame, &report, None);
+        let rumble = [
+            sinput::REPORT_ID_OUTPUT_CMDDAT,
+            sinput::CMD_HAPTIC,
+            2,
+            9,
+            0,
+            7,
+            0,
+        ];
+        let cmd = sinput::parse_output(&rumble);
+        slot.emit(Output::SInput, TapDirection::FromGame, &rumble, cmd);
+        let got: Vec<Tap> = rx.try_iter().collect();
+        assert_eq!(got.len(), 2, "nothing from before the tap was set");
+        assert_eq!(
+            (got[0].direction, &got[0].bytes[..]),
+            (TapDirection::ToGame, &report[..])
+        );
+        assert_eq!(got[1].direction, TapDirection::FromGame);
+        assert_eq!(got[1].bytes, rumble);
+        assert_eq!(
+            got[1].command,
+            Some(HostCommand::Rumble { left: 9, right: 7 })
+        );
+        assert!(got[0].at <= got[1].at);
+        slot.set(None);
+        slot.emit(Output::SInput, TapDirection::ToGame, &report, None);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn tap_stops_when_the_listener_is_gone() {
+        let slot = TapSlot::default();
+        let (tx, rx) = mpsc::channel();
+        slot.set(Some(tx));
+        drop(rx);
+        slot.emit(Output::XInput, TapDirection::ToGame, &[0; 12], None);
+        assert!(!slot.on.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn packed_reports_match_the_wire_formats() {
+        let s = PadState {
+            left_trigger: 32767,
+            ..Default::default()
+        };
+        assert_eq!(pack(Output::SInput, &s), sinput::pack_input(&s).to_vec());
+        assert_eq!(pack(Output::XInput, &s), xinput::pack_gamepad(&s).to_vec());
+    }
 
     #[test]
     fn device_change_notice_only_for_xinput_pads_on_windows() {

@@ -3,8 +3,8 @@
 
 mod uhid;
 
-use crate::{HostCommand, MAX_PADS, PadConfig, Probe};
-use scpad_proto::{identity, sinput};
+use crate::{MAX_PADS, PadConfig, Probe};
+use scpad_proto::identity;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
@@ -57,8 +57,9 @@ impl Device {
         self.write(&uhid::input2(report)[..])
     }
 
-    /// Waits up to 50 ms for a kernel event; answers report requests itself.
-    pub fn read_command(&self) -> io::Result<Option<HostCommand>> {
+    /// Waits up to 50 ms for a kernel event and returns the raw bytes of an output report (report
+    /// id first); answers report requests itself.
+    pub fn read_output(&self) -> io::Result<Option<Vec<u8>>> {
         let fd = self.0.as_raw_fd();
         let mut pfd = libc::pollfd {
             fd,
@@ -73,7 +74,7 @@ impl Device {
         // SAFETY: buf is a live buffer of buf.len() bytes.
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
         Ok(match uhid::parse(&buf[..n.max(0) as usize]) {
-            Some(uhid::FromKernel::Output(data)) => sinput::parse_output(data),
+            Some(uhid::FromKernel::Output(data)) => Some(data.to_vec()),
             // We have no feature reports; answer at once so nobody waits for the kernel timeout.
             Some(uhid::FromKernel::ReportRequest { reply, id }) => {
                 let _ = self.write(&uhid::report_reply(reply, id)[..]);
@@ -83,7 +84,7 @@ impl Device {
         })
     }
 
-    /// Nothing to do: `read_command` returns every 50 ms.
+    /// Nothing to do: `read_output` returns every 50 ms.
     pub fn wake_reader(&self) {}
 }
 

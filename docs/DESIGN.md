@@ -114,10 +114,25 @@
 
 ## Client library
 - **API:** `scpad-client`: `probe()` → Available / NotInstalled / NoPermission / Incompatible;
-  `Pad::create(PadConfig)`; `send(&PadState)`; `poll_output()`; drop to unplug.
+  `Pad::create(PadConfig)`; `send(&PadState)`; `poll_output()`; `set_tap()` (raw reports, below);
+  drop to unplug.
 - **No daemon and no D-Bus.**
 - **Stable identity.** Each physical controller or puck slot gets a stable serial, so games keep player
   slots, and Windows keeps per-device settings through the instance and container ids.
+
+### Raw tap (diagnostics)
+- **What:** `Pad::set_tap(Some(sender))` sends a `Tap` for every raw report that crosses the pad, so an
+  app can show or save exactly what games get and send:
+  - `ToGame`: every input report submitted to the driver or `/dev/uhid` (SInput or `XINPUT_GAMEPAD`,
+    the neutral report on drop, the features reply).
+  - `FromGame`: every raw output report (the GET_OUTPUT buffer on Windows, the uhid OUTPUT data on
+    Linux), before parsing, with the parsed `HostCommand` when there is one. The features request is
+    included even though it is answered inside the client.
+  - Each `Tap` carries the pad's output mode and an `Instant`.
+- **Cost:** off by default. Without a tap each report costs one atomic load. `set_tap(None)` or
+  dropping the receiver stops it.
+- **Limit:** the tap shows what scpad hands to the driver. What a game finally reads (through HID,
+  SDL, Windows.Gaming.Input or XInput) is the OS's copy of those bytes; the client can't see it.
 
 ## One controller in every API
 SDL3, the Linux `hid-steam` driver and Steam can all read the real controller too. The app is

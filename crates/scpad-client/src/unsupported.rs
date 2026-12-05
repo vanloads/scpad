@@ -1,6 +1,6 @@
 //! Platforms without an scpad backend (anything other than Linux and Windows).
 
-use crate::{HostCommand, PadConfig, Probe};
+use crate::{PadConfig, Probe};
 use std::io;
 
 /// Windows only: no XInput mode here.
@@ -25,7 +25,7 @@ impl Device {
         match *self {}
     }
 
-    pub fn read_command(&self) -> io::Result<Option<HostCommand>> {
+    pub fn read_output(&self) -> io::Result<Option<Vec<u8>>> {
         match *self {}
     }
 
