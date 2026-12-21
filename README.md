@@ -98,6 +98,8 @@ controller. Please open an issue with your own results, good or bad.
 | Game | Setup | Result |
 |---|---|---|
 | **Rocket League** (Steam) | XInput mode on, Steam Input off | **Works** |
+| **It Takes Two** (Unreal Engine) | Not recorded | **Works** |
+| **Toy Shire** (Unity) | Not recorded | **Works** |
 | **Counter-Strike 2** | Steam Input off | **The virtual pad does not work as a controller.** It was set up with a keyboard and mouse layout made in the controller app instead |
 | **Clair Obscur: Expedition 33** (UE5) | XInput mode on | **Works with XInput mode** (after the `WM_DEVICECHANGE` fix). Before it, a pad turned on while the game ran was not seen. Checked by hand by sending the same Windows notice manually, not yet with a build containing the fix. To turn the pad on while the game runs as administrator, the controller app must run as administrator too |
 | **MeowFactory** (Unity 6) | Steam pad | **Works in play.** Menus could not be navigated with the controller when tested |
