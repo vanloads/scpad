@@ -1,6 +1,12 @@
 # scpad
 
-An open-source virtual controller driver for the 2026 Steam Controller, for Windows and Linux.
+An open-source virtual controller driver for the 2026 Steam Controller, for Windows and Linux. It was made for
+[**Steam Controller Studio**](https://github.com/vanloads/steam-controller-studio), and any other controller app can use it.
+
+> [!TIP]
+> **Just want to use your controller?** Get [Steam Controller Studio](https://github.com/vanloads/steam-controller-studio)
+> instead. Its Windows installers include this driver, and nothing is installed until you press **Install driver**. This
+> repo is for reading the driver's code and for writing your own controller app.
 
 > [!WARNING]
 > **This is an experiment in active development, not a finished product.** It has been tested by very few people on
@@ -94,7 +100,8 @@ controller. Please open an issue with your own results, good or bad.
 | **Rocket League** (Steam) | XInput mode on, Steam Input off | **Works** |
 | **Counter-Strike 2** | Steam Input off | **The virtual pad does not work as a controller.** It was set up with a keyboard and mouse layout made in the controller app instead |
 | **Clair Obscur: Expedition 33** (UE5) | XInput mode on | **Works with XInput mode** (after the `WM_DEVICECHANGE` fix). Before it, a pad turned on while the game ran was not seen. Checked by hand by sending the same Windows notice manually, not yet with a build containing the fix. To turn the pad on while the game runs as administrator, the controller app must run as administrator too |
-| **Aksun Demo** (Unity 6) | Steam pad and XInput mode, Steam Input off | **Does not work.** The game uses Windows.Gaming.Input, which does not see the XInput-mode pad |
+| **MeowFactory** (Unity 6) | Steam pad | **Works in play.** Menus could not be navigated with the controller when tested |
+| **Aksun Demo** (Unity 6) | Steam pad and XInput mode, Steam Input off | **Did not work with an earlier driver.** The installer has since gained the Windows.Gaming.Input mapping this game needs. No result with it is recorded yet |
 
 Automated checks also cover the pad through SDL3, Windows.Gaming.Input, the XInput DLLs and Linux `uhid`. They
 are not games.
@@ -152,7 +159,8 @@ your account is your responsibility.
 
 ## For users
 
-You need an app that drives scpad; scpad itself only provides the virtual controller. Read the [games list](#games) first.
+You need an app that drives scpad, such as [Steam Controller Studio](https://github.com/vanloads/steam-controller-studio);
+scpad itself only provides the virtual controller. Read the [games list](#games) first.
 
 **Linux:** nothing to install. Give desktop users access to `/dev/uhid` once, then log out and back in:
 ```sh
